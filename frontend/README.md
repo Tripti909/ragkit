@@ -12,6 +12,18 @@ illustrative sample data. PDFs selected in the upload area remain in page
 memory; uploads, document indexing, and project APIs are not connected to the
 backend yet.
 
+## Deploy the static demo to Render
+
+The standalone [`render.yaml`](./render.yaml) deploys only the frontend, so it
+does not expose the backend's unauthenticated write endpoints. In Render, create
+a Blueprint from this repository and set the Blueprint file path to
+`frontend/render.yaml`. The site builds from the `frontend/` directory and
+rewrites application routes to `index.html`.
+
+The deployment uses sample projects, documents, and chat data. Do not set
+`VITE_API_BASE_URL` to a public API until that API has appropriate access
+controls and durable storage. The UI currently does not make live API requests.
+
 ## Run locally
 
 ```powershell
