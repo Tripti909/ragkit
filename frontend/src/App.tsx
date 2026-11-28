@@ -134,7 +134,7 @@ type PipelineNodeType =
 type ConfigField = {
   key: string
   label: string
-  type: 'text' | 'number' | 'textarea' | 'select'
+  type: 'text' | 'number' | 'textarea' | 'select' | 'documents'
   defaultValue: string | number
   options?: string[]
   min?: number
@@ -306,7 +306,13 @@ const nodeCatalog: PipelineNodeDefinition[] = [
         defaultValue: 'knowledge_base',
         options: ['knowledge_base', 'uploaded_files'],
       },
-      { key: 'fileIds', label: 'Document IDs', type: 'text', defaultValue: '' },
+      {
+        key: 'fileIds',
+        label: 'Indexed PDFs',
+        type: 'documents',
+        defaultValue: '',
+        description: 'Select specific PDFs, or leave all unchecked to use every indexed PDF.',
+      },
     ],
   },
   {
@@ -2146,17 +2152,18 @@ function KnowledgeBase() {
               {demoAccessEnabled && (() => {
                 const document = apiDocuments.find((entry) => entry.id === item.id)
                 return document ? (
-                  <>
+                  <div className="document-row-actions">
                     <button
-                      className="icon-button"
+                      className="document-row-action"
                       disabled={document.status !== 'indexed'}
                       onClick={() => void reindexDocument(document)}
-                      title={`Re-index ${document.filename}`}
                       type="button"
                     >
-                      <RotateCcw size={14} />
+                      <RotateCcw size={13} />
+                      Re-index
                     </button>
                     <button
+                      aria-label={`Delete ${document.filename}`}
                       className="icon-button project-delete-button"
                       onClick={() => void deleteDocument(document)}
                       title={`Delete ${document.filename}`}
@@ -2164,7 +2171,7 @@ function KnowledgeBase() {
                     >
                       <Trash2 size={14} />
                     </button>
-                  </>
+                  </div>
                 ) : null
               })()}
             </article>
@@ -3292,6 +3299,7 @@ function WorkflowBuilderCanvas({
               </div>
             ) : activeNode ? (
               <NodeConfiguration
+                key={activeNode.id}
                 node={activeNode}
                 onDelete={deleteSelectedNode}
                 onUpdate={onUpdateNodeConfig}
@@ -3557,6 +3565,42 @@ function NodeConfiguration({
 }) {
   const definition = getNodeDefinition(node.data.pipelineType)
   const Icon = definition.icon
+  const [availableDocuments, setAvailableDocuments] = useState<ApiDocument[]>([])
+  const [documentsLoading, setDocumentsLoading] = useState(
+    demoAccessEnabled && node.data.pipelineType === 'document_loader',
+  )
+  const [documentsError, setDocumentsError] = useState('')
+  const [refreshVersion, setRefreshVersion] = useState(0)
+
+  function refreshDocuments() {
+    if (!demoAccessEnabled) return
+    setDocumentsLoading(true)
+    setDocumentsError('')
+    setRefreshVersion((currentVersion) => currentVersion + 1)
+  }
+
+  useEffect(() => {
+    if (!demoAccessEnabled || node.data.pipelineType !== 'document_loader') return
+
+    let active = true
+    apiRequest<ApiDocument[]>('api/documents')
+      .then((documents) => {
+        if (active) {
+          setAvailableDocuments(documents.filter((document) => document.status === 'indexed'))
+          setDocumentsError('')
+        }
+      })
+      .catch((error: unknown) => {
+        if (active) setDocumentsError(`Could not load indexed PDFs: ${getErrorMessage(error)}`)
+      })
+      .finally(() => {
+        if (active) setDocumentsLoading(false)
+      })
+
+    return () => {
+      active = false
+    }
+  }, [node.id, node.data.pipelineType, refreshVersion])
 
   return (
     <div className="node-configuration">
@@ -3577,6 +3621,79 @@ function NodeConfiguration({
       <div className="config-fields">
         {definition.fields.map((field) => {
           const value = node.data.config[field.key] ?? field.defaultValue
+          if (field.type === 'documents') {
+            const selectedIds = String(value).split(',').map((id) => id.trim()).filter(Boolean)
+            const unavailableIds = selectedIds.filter(
+              (id) => !availableDocuments.some((document) => document.id === id),
+            )
+            return (
+              <section className="config-document-picker" key={field.key}>
+                <div className="config-document-picker-heading">
+                  <span>{field.label}</span>
+                  {demoAccessEnabled && (
+                    <button
+                      className="config-document-refresh"
+                      disabled={documentsLoading}
+                      onClick={() => void refreshDocuments()}
+                      type="button"
+                    >
+                      {documentsLoading ? 'Refreshing…' : 'Refresh'}
+                    </button>
+                  )}
+                </div>
+                <p>{field.description}</p>
+                {!demoAccessEnabled ? (
+                  <p className="config-document-state" role="note">
+                    Connect the frontend to the API to choose indexed PDFs. Leave this filter empty to use all indexed PDFs.
+                  </p>
+                ) : documentsLoading && availableDocuments.length === 0 ? (
+                  <p className="config-document-state" role="status">Loading indexed PDFs…</p>
+                ) : documentsError ? (
+                  <p className="config-document-state config-document-error" role="alert">{documentsError}</p>
+                ) : availableDocuments.length === 0 ? (
+                  <p className="config-document-state" role="status">
+                    No indexed PDFs yet. Upload documents in Knowledge base, then refresh.
+                  </p>
+                ) : (
+                  <div className="config-document-list">
+                    {availableDocuments.map((document) => (
+                      <label className="config-document-option" key={document.id}>
+                        <input
+                          checked={selectedIds.includes(document.id)}
+                          onChange={(event) => {
+                            const nextIds = event.currentTarget.checked
+                              ? [...selectedIds, document.id]
+                              : selectedIds.filter((id) => id !== document.id)
+                            onUpdate(node.id, field.key, [...new Set(nextIds)].join(','))
+                          }}
+                          type="checkbox"
+                        />
+                        <span>
+                          <strong>{document.filename}</strong>
+                          <small>{document.pageCount ?? '—'} pages · {document.chunkCount} chunks</small>
+                        </span>
+                      </label>
+                    ))}
+                  </div>
+                )}
+                {demoAccessEnabled
+                  && !documentsLoading
+                  && !documentsError
+                  && unavailableIds.length > 0 && (
+                  <div className="config-document-state config-document-error" role="alert">
+                    One or more selected PDFs are no longer indexed.
+                    <button
+                      className="config-document-refresh"
+                      onClick={() => onUpdate(node.id, field.key, '')}
+                      type="button"
+                    >
+                      Clear selection
+                    </button>
+                  </div>
+                )}
+              </section>
+            )
+          }
           return (
             <label className="config-field" key={field.key}>
               <span>{field.label}</span>

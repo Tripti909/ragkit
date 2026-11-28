@@ -1970,7 +1970,7 @@ kbd {
 
 .document-row {
   display: grid;
-  grid-template-columns: 34px minmax(170px, 1fr) auto auto auto auto;
+  grid-template-columns: 34px minmax(170px, 1fr) auto auto auto auto auto;
   align-items: center;
   gap: 12px;
   min-width: 0;
@@ -2093,6 +2093,40 @@ kbd {
 }
 
 .document-preview-button:disabled {
+  color: var(--text-muted);
+  opacity: 0.6;
+  cursor: not-allowed;
+}
+
+.document-row-actions {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.document-row-action {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 5px;
+  min-height: 30px;
+  padding: 0 8px;
+  color: var(--text-secondary);
+  font: inherit;
+  font-size: 10px;
+  background: var(--surface-raised);
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  cursor: pointer;
+}
+
+.document-row-action:hover:not(:disabled) {
+  color: var(--text-primary);
+  background: var(--surface-hover);
+  border-color: var(--accent);
+}
+
+.document-row-action:disabled {
   color: var(--text-muted);
   opacity: 0.6;
   cursor: not-allowed;
@@ -2776,7 +2810,7 @@ kbd {
   }
 
   .document-row {
-    grid-template-columns: 34px minmax(130px, 1fr) auto auto auto;
+    grid-template-columns: 34px minmax(130px, 1fr) auto auto auto auto;
   }
 
   .document-row-updated {
@@ -2852,7 +2886,13 @@ kbd {
 
   .document-preview-button {
     grid-column: 3;
-    grid-row: 2 / span 2;
+    grid-row: 2;
+  }
+
+  .document-row-actions {
+    grid-column: 2 / span 2;
+    grid-row: 3;
+    justify-self: end;
   }
 
   .document-preview-metadata {
@@ -3291,6 +3331,95 @@ kbd {
   display: grid;
   gap: 12px;
   margin: 12px 0 16px;
+}
+
+.config-document-picker {
+  display: grid;
+  gap: 7px;
+}
+
+.config-document-picker-heading {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  color: var(--text-secondary);
+  font-size: 10px;
+  font-weight: 550;
+}
+
+.config-document-picker > p,
+.config-document-state {
+  margin: 0;
+  color: var(--text-muted);
+  font-size: 9px;
+  font-weight: 400;
+  line-height: 1.45;
+}
+
+.config-document-error {
+  color: #e8aaa2;
+}
+
+.config-document-list {
+  display: grid;
+  max-height: 180px;
+  overflow: auto;
+  border: 1px solid var(--border);
+  border-radius: 6px;
+}
+
+.config-document-option {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+  padding: 8px;
+  color: var(--text-secondary);
+  background: var(--surface-raised);
+  border-bottom: 1px solid var(--border-subtle);
+  cursor: pointer;
+}
+
+.config-document-option:last-child {
+  border-bottom: 0;
+}
+
+.config-document-option input {
+  margin: 2px 0 0;
+  accent-color: var(--accent);
+}
+
+.config-document-option > span {
+  display: grid;
+  min-width: 0;
+  gap: 3px;
+}
+
+.config-document-option strong {
+  overflow: hidden;
+  color: var(--text-primary);
+  font-size: 10px;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.config-document-option small {
+  color: var(--text-muted);
+  font-size: 9px;
+}
+
+.config-document-refresh {
+  padding: 2px 4px;
+  color: var(--accent);
+  font: inherit;
+  font-size: 9px;
+  background: transparent;
+  border: 0;
+  cursor: pointer;
+}
+
+.config-document-refresh:disabled {
+  opacity: 0.6;
+  cursor: wait;
 }
 
 .config-field {
