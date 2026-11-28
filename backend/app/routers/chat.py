@@ -16,9 +16,11 @@ from app.integrations import (
 from app.schemas.execution import PipelineRunRequest
 from app.schemas.rag import (
     FALLBACK_ANSWER,
+    ChatTimings,
     ChatRequest,
     ChatResponse,
     Citation,
+    GroundingChecks,
     RetrievedChunk,
 )
 from app.services.gemini import GeminiServiceError
@@ -64,11 +66,46 @@ def chat(
             RetrievedChunk.model_validate(item) for item in raw_chunks
         ]
         answer = output.get("answer")
+        prompt = None
+        node_timings: dict[str, int] = {}
+        for event in execution.trace:
+            if event.status != "completed":
+                continue
+            if event.node_type == "prompt_template" and event.output is not None:
+                node_prompt = event.output.get("prompt")
+                if isinstance(node_prompt, str):
+                    prompt = node_prompt
+            timing_key = {
+                "semantic_retriever": "retrieval_ms",
+                "prompt_template": "prompt_construction_ms",
+                "llm": "generation_ms",
+            }.get(event.node_type)
+            if timing_key is not None:
+                node_timings[timing_key] = event.duration_ms
+        source_ids = {chunk.source_id for chunk in retrieved_chunks}
+        citations_valid = bool(citations) and all(
+            citation.source_id in source_ids for citation in citations
+        )
         return ChatResponse(
             answer=answer if isinstance(answer, str) else FALLBACK_ANSWER,
             grounded=bool(output.get("grounded", False)),
             citations=citations,
             retrieved_chunks=retrieved_chunks,
+            prompt=prompt,
+            timings=ChatTimings(
+                retrieval_ms=node_timings.get("retrieval_ms"),
+                prompt_construction_ms=node_timings.get("prompt_construction_ms"),
+                generation_ms=node_timings.get("generation_ms"),
+                total_ms=execution.duration_ms,
+            ),
+            grounding_checks=GroundingChecks(
+                evidence_retrieved=bool(retrieved_chunks),
+                evidence_above_threshold=bool(retrieved_chunks),
+                model_supported=None,
+                citations_present=bool(citations),
+                citations_valid=citations_valid,
+                answer_nonempty=bool(answer) if isinstance(answer, str) else False,
+            ),
             execution=execution,
         )
 

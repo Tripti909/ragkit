@@ -48,11 +48,31 @@ class Citation(PipelineModel):
     text: str
 
 
+class GroundingChecks(PipelineModel):
+    evidence_retrieved: bool
+    evidence_above_threshold: bool
+    model_supported: bool | None
+    citations_present: bool
+    citations_valid: bool | None
+    answer_nonempty: bool | None
+
+
+class ChatTimings(PipelineModel):
+    embedding_ms: int | None = Field(default=None, ge=0)
+    retrieval_ms: int | None = Field(default=None, ge=0)
+    prompt_construction_ms: int | None = Field(default=None, ge=0)
+    generation_ms: int | None = Field(default=None, ge=0)
+    total_ms: int | None = Field(default=None, ge=0)
+
+
 class ChatResponse(PipelineModel):
     answer: str
     grounded: bool
     citations: list[Citation]
     retrieved_chunks: list[RetrievedChunk]
+    prompt: str | None = None
+    timings: ChatTimings | None = None
+    grounding_checks: GroundingChecks | None = None
     execution: ExecutionResponse | None = None
 
 

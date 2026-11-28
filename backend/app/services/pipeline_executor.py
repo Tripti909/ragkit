@@ -769,8 +769,10 @@ def _snapshot(value: Any, key: str | None = None) -> Any:
         if len(value) > 20:
             return {"items": items, "total": len(value), "truncated": True}
         return items
-    if isinstance(value, str) and len(value) > 4000:
-        return value[:4000] + "... [truncated]"
+    if isinstance(value, str):
+        max_length = 20_000 if key == "prompt" else 4_000
+        if len(value) > max_length:
+            return value[:max_length] + "... [truncated]"
     return value
 
 

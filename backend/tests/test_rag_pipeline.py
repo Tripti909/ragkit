@@ -78,7 +78,7 @@ class RetrievalAndCitationTests(unittest.TestCase):
     )
     def test_returns_answer_with_only_valid_retrieved_citations(
         self,
-        _: object,
+        generate_answer_mock: Mock,
         __: object,
     ) -> None:
         response = answer_question(
@@ -90,8 +90,22 @@ class RetrievalAndCitationTests(unittest.TestCase):
 
         self.assertTrue(response.grounded)
         self.assertEqual(response.answer, "Restart the service.")
+        self.assertEqual(response.retrieved_chunks[0].filename, "guide.pdf")
+        self.assertEqual(response.retrieved_chunks[0].page_number, 2)
+        self.assertGreaterEqual(response.retrieved_chunks[0].similarity_score, 0.35)
+        self.assertEqual(response.retrieved_chunks[0].rank, 1)
+        self.assertIn("restart the service", response.retrieved_chunks[0].text)
         self.assertEqual(response.citations[0].source_id, "S1")
         self.assertEqual(response.citations[0].page_number, 2)
+        self.assertIn("Question: How do I restart it?", response.prompt)
+        self.assertIsNotNone(response.timings)
+        self.assertGreaterEqual(response.timings.total_ms, 0)
+        self.assertTrue(response.grounding_checks.evidence_above_threshold)
+        self.assertTrue(response.grounding_checks.citations_valid)
+        self.assertIn(
+            "The guide says to restart the service.",
+            generate_answer_mock.call_args.args[1],
+        )
 
     @patch("app.services.rag.embed_texts", return_value=[[0.1, 0.2]])
     @patch("app.services.rag.generate_answer")
@@ -110,6 +124,8 @@ class RetrievalAndCitationTests(unittest.TestCase):
         self.assertFalse(response.grounded)
         self.assertEqual(response.answer, FALLBACK_ANSWER)
         self.assertEqual(response.citations, [])
+        self.assertIsNone(response.prompt)
+        self.assertFalse(response.grounding_checks.evidence_above_threshold)
         generate_answer_mock.assert_not_called()
 
     @patch("app.services.rag.embed_texts", return_value=[[0.1, 0.2]])
@@ -136,6 +152,33 @@ class RetrievalAndCitationTests(unittest.TestCase):
         self.assertFalse(response.grounded)
         self.assertEqual(response.answer, FALLBACK_ANSWER)
         self.assertEqual(response.citations, [])
+        self.assertTrue(response.grounding_checks.citations_present)
+        self.assertFalse(response.grounding_checks.citations_valid)
+
+    @patch("app.services.rag.embed_texts", return_value=[[0.1, 0.2]])
+    @patch(
+        "app.services.rag.generate_answer",
+        return_value=GroundedAnswerDraft(
+            supported=False,
+            answer="I don't know.",
+            citation_ids=[],
+        ),
+    )
+    def test_rejects_answer_the_model_marks_unsupported(
+        self,
+        _: object,
+        __: object,
+    ) -> None:
+        response = answer_question(
+            "How do I restart it?",
+            FakeCollection(),
+            object(),
+            settings=self.settings,
+        )
+
+        self.assertFalse(response.grounded)
+        self.assertEqual(response.answer, FALLBACK_ANSWER)
+        self.assertFalse(response.grounding_checks.model_supported)
 
 
 if __name__ == "__main__":

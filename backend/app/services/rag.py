@@ -1,4 +1,5 @@
 import json
+import time
 from typing import Any, Literal
 
 import chromadb
@@ -6,8 +7,10 @@ from google import genai
 
 from app.schemas.rag import (
     FALLBACK_ANSWER,
+    ChatTimings,
     ChatResponse,
     Citation,
+    GroundingChecks,
     RetrievedChunk,
     GroundedAnswerDraft,
 )
@@ -22,22 +25,27 @@ def answer_question(
     top_k: int | None = None,
     settings: Settings | None = None,
 ) -> ChatResponse:
+    total_started = time.perf_counter()
     active_settings = settings or get_settings()
     result_count = (
         active_settings.retrieval_top_k if top_k is None else top_k
     )
+    embedding_started = time.perf_counter()
     query_embedding = embed_texts(
         gemini_client,
         [query],
         task="RETRIEVAL_QUERY",
         settings=active_settings,
     )[0]
+    embedding_ms = _elapsed_ms(embedding_started)
+
+    retrieval_started = time.perf_counter()
     results = collection.query(
         query_embeddings=[query_embedding],
         n_results=result_count,
         include=["documents", "metadatas", "distances"],
     )
-
+    retrieval_ms = _elapsed_ms(retrieval_started)
     retrieved = make_retrieved_chunks(results)
     eligible = [
         chunk
@@ -45,22 +53,71 @@ def answer_question(
         if chunk.similarity_score >= active_settings.minimum_similarity_score
     ]
     if not eligible:
-        return _fallback_response(retrieved)
+        return _fallback_response(
+            retrieved,
+            checks=GroundingChecks(
+                evidence_retrieved=bool(retrieved),
+                evidence_above_threshold=False,
+                model_supported=None,
+                citations_present=False,
+                citations_valid=None,
+                answer_nonempty=None,
+            ),
+            timings=ChatTimings(
+                embedding_ms=embedding_ms,
+                retrieval_ms=retrieval_ms,
+                prompt_construction_ms=0,
+                generation_ms=0,
+                total_ms=_elapsed_ms(total_started),
+            ),
+        )
 
     source_by_id = {chunk.source_id: chunk for chunk in eligible}
+    prompt_started = time.perf_counter()
+    prompt = _build_prompt(query, eligible)
+    prompt_construction_ms = _elapsed_ms(prompt_started)
+
+    generation_started = time.perf_counter()
     draft = generate_answer(
         gemini_client,
-        _build_prompt(query, eligible),
+        prompt,
         settings=active_settings,
     )
+    generation_ms = _elapsed_ms(generation_started)
     citation_ids = list(dict.fromkeys(draft.citation_ids))
-    if (
-        not draft.supported
-        or not draft.answer.strip()
-        or not citation_ids
-        or any(source_id not in source_by_id for source_id in citation_ids)
+    citations_valid = bool(citation_ids) and all(
+        source_id in source_by_id for source_id in citation_ids
+    )
+    answer_nonempty = bool(draft.answer.strip())
+    checks = GroundingChecks(
+        evidence_retrieved=bool(retrieved),
+        evidence_above_threshold=bool(eligible),
+        model_supported=draft.supported,
+        citations_present=bool(citation_ids),
+        citations_valid=citations_valid,
+        answer_nonempty=answer_nonempty,
+    )
+    if not all(
+        (
+            checks.evidence_above_threshold,
+            checks.model_supported,
+            checks.citations_present,
+            checks.citations_valid,
+            checks.answer_nonempty,
+        )
     ):
-        return _fallback_response(retrieved)
+        return _fallback_response(
+            retrieved,
+            prompt=prompt,
+            checks=checks,
+            timings=ChatTimings(
+                embedding_ms=embedding_ms,
+                retrieval_ms=retrieval_ms,
+                prompt_construction_ms=prompt_construction_ms,
+                generation_ms=generation_ms,
+                total_ms=_elapsed_ms(total_started),
+            ),
+        )
 
     citations = [
         Citation(
@@ -73,11 +130,21 @@ def answer_question(
         )
         for source_id in citation_ids
     ]
+    timings = ChatTimings(
+        embedding_ms=embedding_ms,
+        retrieval_ms=retrieval_ms,
+        prompt_construction_ms=prompt_construction_ms,
+        generation_ms=generation_ms,
+        total_ms=_elapsed_ms(total_started),
+    )
     return ChatResponse(
         answer=draft.answer.strip(),
         grounded=True,
         citations=citations,
         retrieved_chunks=retrieved,
+        prompt=prompt,
+        timings=timings,
+        grounding_checks=checks,
     )
 
 
@@ -150,10 +217,22 @@ def _build_prompt(query: str, chunks: list[RetrievedChunk]) -> str:
     )
 
 
-def _fallback_response(retrieved: list[RetrievedChunk]) -> ChatResponse:
+def _fallback_response(
+    retrieved: list[RetrievedChunk],
+    prompt: str | None = None,
+    checks: GroundingChecks | None = None,
+    timings: ChatTimings | None = None,
+) -> ChatResponse:
     return ChatResponse(
         answer=FALLBACK_ANSWER,
         grounded=False,
         citations=[],
         retrieved_chunks=retrieved,
+        prompt=prompt,
+        timings=timings,
+        grounding_checks=checks,
     )
+
+
+def _elapsed_ms(started: float) -> int:
+    return max(0, round((time.perf_counter() - started) * 1000))

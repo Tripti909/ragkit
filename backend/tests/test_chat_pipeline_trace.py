@@ -43,8 +43,22 @@ class ChatPipelineTraceTests(unittest.TestCase):
                     node_id="retriever",
                     node_type="semantic_retriever",
                     status="completed",
+                    duration_ms=11,
                     output={"chunks": [chunk]},
-                )
+                ),
+                PipelineNodeTrace(
+                    node_id="prompt",
+                    node_type="prompt_template",
+                    status="completed",
+                    duration_ms=2,
+                    output={"prompt": "Context:\nThe guide covers setup."},
+                ),
+                PipelineNodeTrace(
+                    node_id="llm",
+                    node_type="llm",
+                    status="completed",
+                    duration_ms=32,
+                ),
             ],
         )
 
@@ -65,6 +79,11 @@ class ChatPipelineTraceTests(unittest.TestCase):
         self.assertEqual(response.citations[0].page_number, 1)
         self.assertEqual(response.retrieved_chunks[0].source_id, "S1")
         self.assertEqual(response.execution.id, "execution-1")
+        self.assertEqual(response.prompt, "Context:\nThe guide covers setup.")
+        self.assertEqual(response.timings.retrieval_ms, 11)
+        self.assertEqual(response.timings.prompt_construction_ms, 2)
+        self.assertEqual(response.timings.generation_ms, 32)
+        self.assertTrue(response.grounding_checks.citations_valid)
         run_pipeline.assert_called_once()
 
     def test_streaming_chat_requires_a_pipeline_id(self) -> None:

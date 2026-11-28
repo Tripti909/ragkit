@@ -37,12 +37,14 @@ configurable in `backend/.env.example`.
 - `POST /api/documents` — upload one PDF as multipart form data in the `file` field.
 - `GET /api/documents` — list indexed PDF metadata.
 - `POST /api/chat` — send `{"query":"your question"}` and receive an answer, source citations,
-  and retrieved chunks. The optional `top_k` field overrides the configured retrieval count.
+  ranked retrieved chunks, the constructed prompt, stage timings, and grounding-check results.
+  The optional `topK` field overrides the configured retrieval count.
 
 When retrieved evidence is missing, below the similarity threshold, or Gemini cannot
 produce citations that match the retrieved sources, chat returns a grounded-false fallback
-instead of an unsupported answer. The current grounding check is a basic model-supported
-check, not independent factual verification.
+instead of an unsupported answer. Grounding checks report evidence threshold, Gemini's
+support flag, and citation validity; these are basic checks, not independent factual
+verification.
 
 Example PowerShell upload from the repository root:
 
@@ -77,9 +79,10 @@ running them. Other node types in the schema are not executable yet.
 The stream emits `execution`, `node`, `complete`, or `error` events. Node events include
 pending/running/completed/failed/skipped states, duration, input/output previews, timestamps,
 and errors. Events are also persisted, so the execution endpoint can be polled while a run
-is active. Large document lists and embedding vectors are summarized to keep SQLite records
-bounded. `timeoutSeconds` is checked between nodes and after each node finishes; it does not
-interrupt a Gemini request already in progress.
+is active. Large document lists and embedding vectors are summarized; trace strings are
+capped at 4,000 characters, except constructed prompts which are capped at 20,000, to keep
+SQLite records bounded. `timeoutSeconds` is checked between nodes and after each node
+finishes; it does not interrupt a Gemini request already in progress.
 
 ### Pipeline JSON contract
 
