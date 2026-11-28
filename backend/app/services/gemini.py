@@ -14,6 +14,23 @@ class GeminiServiceError(RuntimeError):
     pass
 
 
+def _api_error_message(operation: str, exc: errors.APIError) -> str:
+    status_code = exc.code
+    if status_code in {401, 403}:
+        return (
+            f"Gemini rejected the API key or access to {operation}. "
+            "Check the key and model access for its Google project."
+        )
+    if status_code == 429:
+        return (
+            f"Gemini {operation} quota or rate limit was reached. "
+            "Wait for the quota to reset, then retry."
+        )
+    if isinstance(status_code, int) and status_code >= 500:
+        return f"Gemini {operation} is temporarily unavailable. Please try again later."
+    return f"Gemini could not complete {operation} (HTTP {status_code})."
+
+
 def embed_texts(
     client: genai.Client,
     texts: list[str],
@@ -33,7 +50,7 @@ def embed_texts(
                 config=types.EmbedContentConfig(task_type=task),
             )
         except errors.APIError as exc:
-            raise GeminiServiceError("Gemini could not create embeddings.") from exc
+            raise GeminiServiceError(_api_error_message("embedding", exc)) from exc
 
         batch_embeddings = response.embeddings
         if batch_embeddings is None or len(batch_embeddings) != len(batch):
@@ -61,7 +78,7 @@ def generate_text(
             config=types.GenerateContentConfig(temperature=temperature),
         )
     except errors.APIError as exc:
-        raise GeminiServiceError("Gemini could not generate text.") from exc
+        raise GeminiServiceError(_api_error_message("text generation", exc)) from exc
 
     if not response.text:
         raise GeminiServiceError("Gemini returned an empty response.")
@@ -84,7 +101,7 @@ def generate_answer(
             ),
         )
     except errors.APIError as exc:
-        raise GeminiServiceError("Gemini could not generate an answer.") from exc
+        raise GeminiServiceError(_api_error_message("answer generation", exc)) from exc
 
     if not response.text:
         raise GeminiServiceError("Gemini returned an empty answer.")

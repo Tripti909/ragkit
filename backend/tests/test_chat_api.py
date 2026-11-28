@@ -81,10 +81,7 @@ class ChatApiFailureTests(unittest.TestCase):
             )
 
         self.assertEqual(response.status_code, 502)
-        self.assertEqual(
-            response.json()["detail"],
-            "Gemini could not process the question.",
-        )
+        self.assertEqual(response.json()["detail"], "provider unavailable")
 
     def test_vector_database_failure_returns_service_unavailable(self) -> None:
         settings = Settings(

@@ -35,6 +35,9 @@ Use a private passphrase of at least 16 characters and a different token secret 
 model names and the ChromaDB storage path can be changed through environment settings.
 The API starts without Gemini credentials, but Gemini requests require a key. The demo API
 fails closed: all `/api/*` endpoints except login require a valid short-lived bearer token.
+Gemini's free-tier quotas are controlled by Google and can limit both PDF embeddings and
+answer generation. RagKit reports quota/rate-limit failures and does not fabricate answers;
+wait for the provider quota to reset before retrying.
 
 ### PDF upload and chat
 

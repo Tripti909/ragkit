@@ -130,7 +130,7 @@ def chat(
         logger.warning("Gemini failed while answering a question: %s", exc)
         raise HTTPException(
             status_code=502,
-            detail="Gemini could not process the question.",
+            detail=str(exc),
         ) from exc
     except chromadb.errors.ChromaError as exc:
         logger.exception("ChromaDB failed while retrieving documents")
