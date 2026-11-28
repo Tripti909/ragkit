@@ -1935,6 +1935,333 @@ kbd {
   border-top: 1px solid var(--border-subtle);
 }
 
+.claim-supported,
+.claim-unsupported {
+  padding: 1px 3px;
+  border-radius: 3px;
+}
+
+.claim-supported {
+  color: #a7dfb7;
+  background: rgba(71, 142, 91, 0.18);
+  text-decoration: underline dotted;
+  text-decoration-color: rgba(116, 196, 145, 0.75);
+  text-underline-offset: 3px;
+}
+
+.claim-unsupported {
+  color: #f0aaa2;
+  background: rgba(182, 78, 70, 0.16);
+  text-decoration: underline wavy;
+  text-decoration-color: rgba(231, 131, 120, 0.85);
+  text-underline-offset: 3px;
+}
+
+.retrieval-inspector-summary {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 13px 15px;
+  border-bottom: 1px solid var(--border-subtle);
+}
+
+.retrieval-inspector-summary > svg {
+  flex: 0 0 auto;
+  color: var(--accent);
+}
+
+.retrieval-inspector-summary > span:not(.sample-chip) {
+  display: flex;
+  flex: 1 1 auto;
+  flex-direction: column;
+  min-width: 0;
+  gap: 3px;
+}
+
+.retrieval-inspector-summary strong {
+  color: var(--text-primary);
+  font-size: 12px;
+}
+
+.retrieval-inspector-summary small {
+  color: var(--text-muted);
+  font-size: 10px;
+}
+
+.retrieval-inspector-summary .sample-chip {
+  padding: 4px 6px;
+  font-size: 8px;
+}
+
+.grounding-check {
+  margin: 12px;
+  padding: 12px;
+  background: var(--surface-soft);
+  border: 1px solid var(--border-subtle);
+  border-radius: 9px;
+}
+
+.grounding-check-heading {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.grounding-check-heading h3,
+.retrieved-chunks-heading h3,
+.selected-source-heading h3 {
+  margin: 0;
+  color: var(--text-primary);
+  font-size: 12px;
+  font-weight: 600;
+}
+
+.grounding-check-heading p {
+  margin: 3px 0 0;
+  color: var(--text-muted);
+  font-size: 10px;
+}
+
+.grounding-check-count {
+  display: flex;
+  flex: 0 0 auto;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  gap: 5px;
+}
+
+.grounding-check-count span {
+  padding: 4px 6px;
+  font-size: 9px;
+  font-weight: 600;
+  border-radius: 5px;
+}
+
+.grounding-check-count .supported {
+  color: #a7dfb7;
+  background: rgba(71, 142, 91, 0.18);
+}
+
+.grounding-check-count .unsupported {
+  color: #f0aaa2;
+  background: rgba(182, 78, 70, 0.16);
+}
+
+.grounding-claim-list {
+  display: grid;
+  gap: 10px;
+  margin: 12px 0 0;
+  padding: 11px 0 0;
+  list-style: none;
+  border-top: 1px solid var(--border-subtle);
+}
+
+.grounding-claim {
+  display: grid;
+  grid-template-columns: 15px minmax(0, 1fr);
+  align-items: start;
+  gap: 7px;
+}
+
+.grounding-claim > svg {
+  margin-top: 2px;
+}
+
+.grounding-claim.supported > svg {
+  color: #74c491;
+}
+
+.grounding-claim.unsupported > svg {
+  color: #e78378;
+}
+
+.grounding-claim > div {
+  display: grid;
+  min-width: 0;
+  gap: 4px;
+}
+
+.grounding-claim strong {
+  color: var(--text-primary);
+  font-size: 10px;
+  font-weight: 520;
+  line-height: 1.45;
+}
+
+.grounding-source-link {
+  display: inline-flex;
+  align-items: center;
+  justify-self: start;
+  gap: 4px;
+  padding: 0;
+  color: var(--accent);
+  font-size: 9px;
+  background: transparent;
+  border: 0;
+  cursor: pointer;
+}
+
+.grounding-source-link:hover {
+  text-decoration: underline;
+}
+
+.grounding-no-evidence {
+  color: #ed9990;
+  font-size: 9px;
+}
+
+.retrieved-chunks {
+  padding: 0 12px 13px;
+  border-bottom: 1px solid var(--border-subtle);
+}
+
+.retrieved-chunks-heading {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 8px;
+  margin: 0 2px 8px;
+}
+
+.retrieved-chunks-heading > span {
+  color: var(--text-muted);
+  font-size: 9px;
+}
+
+.retrieved-chunk-list {
+  display: grid;
+  gap: 7px;
+}
+
+.retrieved-chunk {
+  display: grid;
+  width: 100%;
+  min-width: 0;
+  gap: 5px;
+  padding: 9px;
+  color: var(--text-secondary);
+  text-align: left;
+  background: var(--surface-raised);
+  border: 1px solid var(--border-subtle);
+  border-radius: 7px;
+  cursor: pointer;
+  transition: background 120ms ease, border-color 120ms ease;
+}
+
+.retrieved-chunk:hover {
+  background: var(--surface-hover);
+}
+
+.retrieved-chunk.selected {
+  background: color-mix(in srgb, var(--accent-soft) 55%, var(--surface-raised));
+  border-color: var(--accent);
+}
+
+.retrieved-chunk-meta {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  min-width: 0;
+  gap: 6px;
+}
+
+.retrieved-chunk-meta strong {
+  overflow: hidden;
+  color: var(--text-primary);
+  font-size: 9px;
+  font-weight: 600;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.retrieved-chunk-meta > span {
+  flex: 0 0 auto;
+  padding: 3px 5px;
+  color: #a7dfb7;
+  font-size: 9px;
+  font-weight: 650;
+  font-variant-numeric: tabular-nums;
+  background: rgba(71, 142, 91, 0.15);
+  border-radius: 4px;
+}
+
+.retrieved-chunk-section {
+  color: var(--text-muted);
+  font-size: 9px;
+}
+
+.retrieved-chunk-text {
+  display: -webkit-box;
+  overflow: hidden;
+  color: var(--text-secondary);
+  font-size: 10px;
+  line-height: 1.5;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+}
+
+.retrieval-highlight {
+  padding: 1px 2px;
+  color: var(--text-primary);
+  background: color-mix(in srgb, var(--accent) 25%, transparent);
+  border-radius: 2px;
+}
+
+.selected-source-heading {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 13px 15px 0;
+}
+
+.selected-source-heading .eyebrow {
+  margin: 0 0 4px;
+  font-size: 9px;
+}
+
+.selected-source-heading .sample-chip {
+  padding: 4px 6px;
+  font-size: 8px;
+}
+
+.selected-source-preview .source-file-meta {
+  padding-top: 12px;
+  padding-bottom: 12px;
+}
+
+.selected-source-preview .source-page {
+  margin-top: 12px;
+}
+
+.app-shell[data-theme="light"] .claim-supported {
+  color: #276344;
+  background: #e8f4eb;
+  text-decoration-color: rgba(39, 99, 68, 0.65);
+}
+
+.app-shell[data-theme="light"] .claim-unsupported {
+  color: #883b35;
+  background: #fff0ee;
+  text-decoration-color: rgba(136, 59, 53, 0.65);
+}
+
+.app-shell[data-theme="light"] .grounding-check-count .supported,
+.app-shell[data-theme="light"] .retrieved-chunk-meta > span {
+  color: #276344;
+  background: #e8f4eb;
+}
+
+.app-shell[data-theme="light"] .grounding-check-count .unsupported {
+  color: #883b35;
+  background: #fff0ee;
+}
+
+.app-shell[data-theme="light"] .grounding-no-evidence {
+  color: #883b35;
+}
+
 @keyframes spin {
   to {
     transform: rotate(360deg);

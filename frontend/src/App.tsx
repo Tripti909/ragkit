@@ -973,6 +973,87 @@ const sampleSource = {
     'Full-time employees receive 20 paid vacation days each year, excluding public holidays. Vacation requests should be submitted to a manager in advance.',
 }
 
+type RetrievedChunk = {
+  id: string
+  rank: number
+  fileName: string
+  page: number
+  similarity: number
+  section: string
+  text: string
+  highlight: string
+}
+
+type GroundingClaim = {
+  text: string
+  status: 'supported' | 'unsupported'
+  sourceId?: string
+}
+
+const sampleRetrievedChunks: RetrievedChunk[] = [
+  {
+    id: 'chunk-1',
+    rank: 1,
+    fileName: sampleSource.fileName,
+    page: 12,
+    similarity: 0.94,
+    section: 'Paid time off',
+    text: sampleSource.excerpt,
+    highlight: '20 paid vacation days',
+  },
+  {
+    id: 'chunk-2',
+    rank: 2,
+    fileName: sampleSource.fileName,
+    page: 13,
+    similarity: 0.86,
+    section: 'Vacation requests',
+    text: "Vacation requests should be submitted to a manager in advance. Approval depends on team coverage and a manager's review.",
+    highlight: 'submitted to a manager in advance',
+  },
+  {
+    id: 'chunk-3',
+    rank: 3,
+    fileName: 'Holiday schedule.pdf',
+    page: 3,
+    similarity: 0.72,
+    section: 'Company holidays',
+    text: "Company holidays are listed in the annual calendar and do not deduct from an employee's vacation balance.",
+    highlight: 'do not deduct',
+  },
+]
+
+const sampleGroundingClaims: GroundingClaim[] = [
+  {
+    text: 'Full-time employees receive 20 paid vacation days per year.',
+    status: 'supported',
+    sourceId: 'chunk-1',
+  },
+  {
+    text: 'Vacation requests should be submitted to a manager in advance.',
+    status: 'supported',
+    sourceId: 'chunk-2',
+  },
+  {
+    text: 'All requests are approved within 48 hours.',
+    status: 'unsupported',
+  },
+]
+
+function HighlightedPassage({ text, highlight }: { text: string; highlight: string }) {
+  const start = text.toLowerCase().indexOf(highlight.toLowerCase())
+  if (start === -1) return <>{text}</>
+
+  const end = start + highlight.length
+  return (
+    <>
+      {text.slice(0, start)}
+      <mark className="retrieval-highlight">{text.slice(start, end)}</mark>
+      {text.slice(end)}
+    </>
+  )
+}
+
 function KnowledgeBase() {
   const fileInput = useRef<HTMLInputElement | null>(null)
   const [selectedFiles, setSelectedFiles] = useState<File[]>([])
@@ -1188,7 +1269,11 @@ function ProcessingStatusCard({ item }: { item: SampleProcessingState }) {
 function ChatPlayground() {
   const [message, setMessage] = useState('')
   const [chatError, setChatError] = useState<string | null>(null)
+  const [selectedChunkId, setSelectedChunkId] = useState(sampleRetrievedChunks[0].id)
   const sourcePanel = useRef<HTMLElement | null>(null)
+  const sourcePage = useRef<HTMLDivElement | null>(null)
+  const selectedChunk = sampleRetrievedChunks.find((chunk) => chunk.id === selectedChunkId)
+    ?? sampleRetrievedChunks[0]
 
   function handleSubmit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault()
@@ -1237,12 +1322,21 @@ function ChatPlayground() {
             <article className="message assistant-message">
               <span className="message-label">RAGKIT · SAMPLE ANSWER</span>
               <p>
-                The handbook says full-time employees receive 20 paid vacation days per year,
-                excluding public holidays.
+                The handbook says full-time employees receive{' '}
+                <span className="claim-supported">
+                  20 paid vacation days per year, excluding public holidays.
+                </span>{' '}
+                <span className="claim-supported">
+                  Vacation requests should be submitted to a manager in advance.
+                </span>{' '}
+                <span className="claim-unsupported">All requests are approved within 48 hours.</span>
               </p>
               <button
                 className="citation-chip"
-                onClick={() => sourcePanel.current?.scrollIntoView({ behavior: 'smooth' })}
+                onClick={() => {
+                  setSelectedChunkId(sampleRetrievedChunks[0].id)
+                  sourcePanel.current?.scrollIntoView({ behavior: 'smooth' })
+                }}
                 type="button"
               >
                 <FileText size={14} />
@@ -1287,33 +1381,124 @@ function ChatPlayground() {
           </form>
         </section>
 
-        <aside className="source-preview-card" id="source-preview" ref={sourcePanel}>
+        <aside className="source-preview-card retrieval-inspector" id="source-preview" ref={sourcePanel}>
           <div className="source-preview-header">
             <div>
-              <span className="eyebrow">SOURCE PREVIEW</span>
-              <h2>Retrieved evidence</h2>
+              <span className="eyebrow">RETRIEVAL INSPECTOR</span>
+              <h2>Retrieved passages</h2>
             </div>
-            <span className="sample-chip">EXAMPLE</span>
+            <span className="sample-chip">SAMPLE</span>
           </div>
-          <div className="source-file-meta">
-            <span className="file-type-icon"><FileText size={17} /></span>
-            <span className="file-row-copy">
-              <span className="file-name">{sampleSource.fileName}</span>
-              <span className="file-size">Page {sampleSource.page} · Sample citation</span>
+          <div className="retrieval-inspector-summary">
+            <Search size={16} />
+            <span>
+              <strong>3 passages</strong>
+              <small>Ranked for the example question</small>
             </span>
+            <span className="sample-chip">SAMPLE</span>
           </div>
-          <div className="source-page">
-            <div className="source-page-label">EMPLOYEE HANDBOOK · PAGE 12</div>
-            <p>
-              Full-time employees receive <mark>20 paid vacation days each year</mark>, excluding
-              public holidays. Vacation requests should be submitted to a manager in advance.
-            </p>
-          </div>
-          <div className="source-relevance">
-            <span>Example relevance</span>
-            <strong>0.94</strong>
-          </div>
-          <p className="source-preview-footnote">Preview values are illustrative, not retrieved from a document.</p>
+
+          <section className="grounding-check" aria-label="Example grounding check">
+            <div className="grounding-check-heading">
+              <div>
+                <h3>Grounding check</h3>
+                <p>Sample claim audit</p>
+              </div>
+              <div className="grounding-check-count">
+                <span className="supported">2 supported</span>
+                <span className="unsupported">1 unsupported</span>
+              </div>
+            </div>
+            <ul className="grounding-claim-list">
+              {sampleGroundingClaims.map((claim) => {
+                const source = claim.sourceId
+                  ? sampleRetrievedChunks.find((chunk) => chunk.id === claim.sourceId)
+                  : undefined
+                return (
+                  <li className={`grounding-claim ${claim.status}`} key={claim.text}>
+                    {claim.status === 'supported'
+                      ? <CheckCircle2 size={14} />
+                      : <AlertCircle size={14} />}
+                    <div>
+                      <strong>{claim.text}</strong>
+                      {source ? (
+                        <button
+                          className="grounding-source-link"
+                          onClick={() => {
+                            setSelectedChunkId(source.id)
+                            sourcePage.current?.scrollIntoView({ behavior: 'smooth', block: 'center' })
+                          }}
+                          type="button"
+                        >
+                          Evidence · p. {source.page}
+                          <ArrowRight size={11} />
+                        </button>
+                      ) : (
+                        <span className="grounding-no-evidence">No supporting passage found</span>
+                      )}
+                    </div>
+                  </li>
+                )
+              })}
+            </ul>
+          </section>
+
+          <section className="retrieved-chunks" aria-label="Ranked retrieved passages">
+            <div className="retrieved-chunks-heading">
+              <h3>Retrieved chunks</h3>
+              <span>Rank · similarity</span>
+            </div>
+            <div className="retrieved-chunk-list">
+              {sampleRetrievedChunks.map((chunk) => (
+                <button
+                  aria-pressed={selectedChunk.id === chunk.id}
+                  className={`retrieved-chunk ${selectedChunk.id === chunk.id ? 'selected' : ''}`}
+                  key={chunk.id}
+                  onClick={() => setSelectedChunkId(chunk.id)}
+                  type="button"
+                >
+                  <span className="retrieved-chunk-meta">
+                    <strong>#{chunk.rank} · {chunk.fileName} · p. {chunk.page}</strong>
+                    <span>{chunk.similarity.toFixed(2)}</span>
+                  </span>
+                  <span className="retrieved-chunk-section">{chunk.section}</span>
+                  <span className="retrieved-chunk-text">
+                    <HighlightedPassage text={chunk.text} highlight={chunk.highlight} />
+                  </span>
+                </button>
+              ))}
+            </div>
+          </section>
+
+          <section className="selected-source-preview" ref={sourcePage}>
+            <div className="selected-source-heading">
+              <div>
+                <span className="eyebrow">SOURCE PREVIEW</span>
+                <h3>Selected passage</h3>
+              </div>
+              <span className="sample-chip">EXAMPLE</span>
+            </div>
+            <div className="source-file-meta">
+              <span className="file-type-icon"><FileText size={17} /></span>
+              <span className="file-row-copy">
+                <span className="file-name">{selectedChunk.fileName}</span>
+                <span className="file-size">{selectedChunk.section} · Page {selectedChunk.page}</span>
+              </span>
+            </div>
+            <div className="source-page">
+              <div className="source-page-label">{selectedChunk.fileName.toUpperCase()} · PAGE {selectedChunk.page}</div>
+              <p>
+                <HighlightedPassage text={selectedChunk.text} highlight={selectedChunk.highlight} />
+              </p>
+            </div>
+            <div className="source-relevance">
+              <span>Similarity score · rank {selectedChunk.rank}</span>
+              <strong>{selectedChunk.similarity.toFixed(2)}</strong>
+            </div>
+          </section>
+          <p className="source-preview-footnote">
+            Passages, scores, and grounding checks are illustrative sample data; retrieval is not connected.
+          </p>
         </aside>
       </div>
     </div>
