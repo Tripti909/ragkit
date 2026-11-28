@@ -57,8 +57,8 @@ const initialNodes: Node[] = [
 ]
 
 const initialEdges: Edge[] = [
-  { id: 'documents-retrieve', source: 'documents', target: 'retrieve' },
-  { id: 'retrieve-answer', source: 'retrieve', target: 'answer' },
+  { id: 'documents-retrieve', source: 'documents', target: 'retrieve', animated: true },
+  { id: 'retrieve-answer', source: 'retrieve', target: 'answer', animated: true },
 ]
 
 function readSavedTheme(): Theme {
@@ -78,7 +78,7 @@ function App() {
   }
 
   function handleConnect(connection: Connection) {
-    setEdges((currentEdges) => addEdge(connection, currentEdges))
+    setEdges((currentEdges) => addEdge({ ...connection, animated: true }, currentEdges))
   }
 
   function addWorkflowNode() {
@@ -245,7 +245,11 @@ function Dashboard({ onOpenWorkflow }: { onOpenWorkflow: () => void }) {
       <section className="welcome-card">
         <div className="welcome-copy">
           <div className="welcome-pill"><Sparkles size={13} /> YOUR RAG WORKSPACE</div>
-          <h2>Knowledge in.<br />Clear answers out.</h2>
+          <h2 className="welcome-headline">
+            Knowledge in.<br />
+            Clear answers out.
+            <span className="typing-caret" aria-hidden="true" />
+          </h2>
           <p>
             Build a reliable RAG assistant from trusted sources, with a clear
             workflow behind every answer.

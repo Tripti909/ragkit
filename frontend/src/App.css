@@ -12,7 +12,7 @@
   --border-subtle: #202722;
   --text-primary: #edf2ee;
   --text-secondary: #a0aca4;
-  --text-muted: #717e75;
+  --text-muted: #929e95;
   --accent: #a5e0c3;
   --accent-strong: #a5e0c3;
   --accent-button-text: #14221a;
@@ -48,7 +48,7 @@
   --border-subtle: #e8ece8;
   --text-primary: #202923;
   --text-secondary: #606d63;
-  --text-muted: #89948b;
+  --text-muted: #6a776d;
   --accent: #3b7558;
   --accent-strong: #397454;
   --accent-button-text: #ffffff;
@@ -170,14 +170,14 @@
 
 .workspace-label {
   color: var(--text-muted);
-  font-size: 9px;
+  font-size: 10px;
   font-weight: 700;
   letter-spacing: 0.9px;
 }
 
 .workspace-name {
   overflow: hidden;
-  font-size: 12px;
+  font-size: 13px;
   font-weight: 550;
   text-overflow: ellipsis;
   white-space: nowrap;
@@ -186,7 +186,7 @@
 .sidebar-section-label {
   padding: 0 10px 8px;
   color: var(--text-muted);
-  font-size: 9px;
+  font-size: 10px;
   font-weight: 700;
   letter-spacing: 1.05px;
 }
@@ -237,7 +237,7 @@
   height: 19px;
   margin-left: auto;
   color: var(--text-secondary);
-  font-size: 10px;
+  font-size: 11px;
   background: var(--surface-soft);
   border-radius: 6px;
   place-items: center;
@@ -251,7 +251,7 @@
 .coming-soon {
   margin-left: auto;
   color: var(--text-muted);
-  font-size: 8px;
+  font-size: 9px;
   font-weight: 700;
   letter-spacing: 0.6px;
 }
@@ -283,13 +283,13 @@
 }
 
 .profile-name {
-  font-size: 11px;
+  font-size: 12px;
   font-weight: 550;
 }
 
 .profile-email {
   color: var(--text-muted);
-  font-size: 10px;
+  font-size: 11px;
 }
 
 .profile-card > svg {
@@ -327,7 +327,7 @@
 .breadcrumbs {
   gap: 10px;
   color: var(--text-muted);
-  font-size: 11px;
+  font-size: 12px;
 }
 
 .breadcrumb-divider {
@@ -348,7 +348,7 @@
   gap: 8px;
   padding: 6px 8px;
   color: var(--text-muted);
-  font-size: 11px;
+  font-size: 12px;
   background: transparent;
   border: 1px solid transparent;
   border-radius: 6px;
@@ -369,7 +369,7 @@ kbd {
   padding: 2px 4px;
   color: var(--text-muted);
   font-family: inherit;
-  font-size: 9px;
+  font-size: 10px;
   background: var(--surface);
   border: 1px solid var(--border);
   border-radius: 4px;
@@ -425,7 +425,7 @@ kbd {
   gap: 7px;
   margin-bottom: 10px;
   color: var(--text-muted);
-  font-size: 9px;
+  font-size: 10px;
   font-weight: 700;
   letter-spacing: 1.15px;
 }
@@ -455,7 +455,7 @@ kbd {
 .workflow-header p {
   margin: 8px 0 0;
   color: var(--text-secondary);
-  font-size: 12px;
+  font-size: 14px;
 }
 
 .button {
@@ -464,9 +464,9 @@ kbd {
   align-items: center;
   justify-content: center;
   gap: 8px;
-  min-height: 36px;
+  min-height: 38px;
   padding: 0 13px;
-  font-size: 11px;
+  font-size: 12px;
   font-weight: 570;
   border: 1px solid transparent;
   border-radius: 7px;
@@ -531,7 +531,7 @@ kbd {
   margin-bottom: 15px;
   padding: 5px 8px;
   color: var(--accent);
-  font-size: 8px;
+  font-size: 10px;
   font-weight: 700;
   letter-spacing: 0.8px;
   background: var(--accent-soft);
@@ -549,11 +549,25 @@ kbd {
   line-height: 1.1;
 }
 
+.welcome-headline {
+  animation: headline-arrive 650ms cubic-bezier(0.2, 0.75, 0.25, 1) both;
+}
+
+.typing-caret {
+  display: inline-block;
+  width: 2px;
+  height: 0.82em;
+  margin-left: 7px;
+  background: var(--accent);
+  vertical-align: -0.07em;
+  animation: caret-blink 1s steps(2, start) infinite;
+}
+
 .welcome-copy p {
   max-width: 390px;
   margin: 12px 0 18px;
   color: var(--hero-muted);
-  font-size: 12px;
+  font-size: 14px;
   line-height: 1.7;
 }
 
@@ -622,6 +636,7 @@ kbd {
 .art-node-source {
   top: 32%;
   left: 18%;
+  animation: art-node-arrive 520ms 100ms both;
 }
 
 .art-node-retrieve {
@@ -629,6 +644,7 @@ kbd {
   left: 48%;
   color: var(--art-node-text);
   background: linear-gradient(145deg, var(--art-node), color-mix(in srgb, var(--art-node) 83%, var(--accent)));
+  animation: art-node-arrive 520ms 220ms both;
 }
 
 .art-node-answer {
@@ -640,6 +656,7 @@ kbd {
   background: linear-gradient(145deg, var(--art-core), color-mix(in srgb, var(--art-core) 80%, white));
   border-color: color-mix(in srgb, var(--art-core) 50%, white);
   box-shadow: 0 0 36px rgba(128, 180, 139, 0.3);
+  animation: art-node-arrive 520ms 340ms both;
 }
 
 .art-line {
@@ -654,6 +671,7 @@ kbd {
   left: 32%;
   width: 20%;
   transform: rotate(26deg);
+  animation: art-line-reveal 500ms 200ms both;
 }
 
 .art-line-two {
@@ -661,6 +679,7 @@ kbd {
   left: 62%;
   width: 19%;
   transform: rotate(-37deg);
+  animation: art-line-reveal 500ms 320ms both;
 }
 
 .art-sparkle {
@@ -695,7 +714,7 @@ kbd {
 .recent-heading h2 {
   margin: 0;
   color: var(--text-primary);
-  font-size: 13px;
+  font-size: 15px;
   font-weight: 570;
   letter-spacing: -0.2px;
 }
@@ -704,7 +723,7 @@ kbd {
 .recent-heading p {
   margin: 5px 0 0;
   color: var(--text-muted);
-  font-size: 10px;
+  font-size: 12px;
 }
 
 .text-button {
@@ -713,7 +732,7 @@ kbd {
   gap: 6px;
   padding: 5px 0 5px 6px;
   color: var(--text-secondary);
-  font-size: 10px;
+  font-size: 12px;
   background: transparent;
   border: 0;
   cursor: pointer;
@@ -731,7 +750,7 @@ kbd {
 
 .stat-card {
   position: relative;
-  min-height: 121px;
+  min-height: 130px;
   padding: 14px 15px;
   background: var(--surface);
   border: 1px solid var(--border-subtle);
@@ -767,12 +786,12 @@ kbd {
   top: 18px;
   left: 51px;
   color: var(--text-secondary);
-  font-size: 10px;
+  font-size: 12px;
 }
 
 .stat-value {
   color: var(--text-primary);
-  font-size: 22px;
+  font-size: 24px;
   font-weight: 570;
   letter-spacing: -0.7px;
   line-height: 1.15;
@@ -781,7 +800,7 @@ kbd {
 .stat-detail {
   margin-top: 5px;
   color: var(--text-muted);
-  font-size: 9px;
+  font-size: 11px;
 }
 
 .stat-arrow {
@@ -830,14 +849,14 @@ kbd {
 .empty-workflows h3 {
   margin: 0;
   color: var(--text-primary);
-  font-size: 11px;
+  font-size: 13px;
   font-weight: 560;
 }
 
 .empty-workflows p {
   margin: 5px 0 12px;
   color: var(--text-muted);
-  font-size: 10px;
+  font-size: 12px;
 }
 
 .button-secondary {
@@ -856,7 +875,7 @@ kbd {
   justify-content: space-between;
   margin-top: 19px;
   color: var(--text-muted);
-  font-size: 9px;
+  font-size: 11px;
 }
 
 .dashboard-footer span:first-child {
@@ -916,7 +935,7 @@ kbd {
 .canvas-title {
   gap: 9px;
   color: var(--text-primary);
-  font-size: 11px;
+  font-size: 12px;
   font-weight: 550;
 }
 
@@ -933,7 +952,7 @@ kbd {
 .draft-badge {
   padding: 3px 5px;
   color: var(--text-muted);
-  font-size: 8px;
+  font-size: 9px;
   font-weight: 700;
   letter-spacing: 0.5px;
   background: var(--surface-soft);
@@ -950,7 +969,7 @@ kbd {
   align-items: center;
   gap: 6px;
   color: var(--text-muted);
-  font-size: 9px;
+  font-size: 11px;
 }
 
 .canvas-save-state .status-dot {
@@ -961,9 +980,9 @@ kbd {
 }
 
 .button-small {
-  min-height: 30px;
+  min-height: 33px;
   padding: 0 10px;
-  font-size: 10px;
+  font-size: 11px;
 }
 
 .flow-area {
@@ -982,12 +1001,13 @@ kbd {
   min-width: 154px;
   padding: 13px 15px;
   color: var(--text-primary);
-  font-size: 11px;
+  font-size: 13px;
   font-weight: 550;
   background: var(--surface-raised);
   border: 1px solid var(--border);
   border-radius: 9px;
   box-shadow: 0 6px 18px rgba(0, 0, 0, 0.13);
+  animation: workflow-node-arrive 420ms ease-out both;
 }
 
 .flow-area .react-flow__node.selected {
@@ -1005,6 +1025,11 @@ kbd {
 .flow-area .react-flow__edge-path {
   stroke: var(--accent-strong);
   stroke-width: 1.5;
+}
+
+.flow-area .react-flow__edge.animated .react-flow__edge-path {
+  stroke-dasharray: 6 4;
+  animation: edge-flow 1s linear infinite;
 }
 
 .flow-area .react-flow__controls {
@@ -1038,13 +1063,83 @@ kbd {
   left: 50%;
   padding: 6px 9px;
   color: var(--text-muted);
-  font-size: 9px;
+  font-size: 11px;
   background: color-mix(in srgb, var(--surface) 88%, transparent);
   border: 1px solid var(--border-subtle);
   border-radius: 6px;
   pointer-events: none;
   transform: translateX(-50%);
   white-space: nowrap;
+}
+
+@keyframes headline-arrive {
+  from {
+    opacity: 0;
+    transform: translateY(8px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
+@keyframes caret-blink {
+  to {
+    visibility: hidden;
+  }
+}
+
+@keyframes art-node-arrive {
+  from {
+    opacity: 0;
+    transform: translateY(8px) scale(0.94);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0) scale(1);
+  }
+}
+
+@keyframes art-line-reveal {
+  from {
+    clip-path: inset(0 100% 0 0);
+  }
+  to {
+    clip-path: inset(0);
+  }
+}
+
+@keyframes workflow-node-arrive {
+  from {
+    opacity: 0;
+    filter: blur(2px);
+  }
+  to {
+    opacity: 1;
+    filter: blur(0);
+  }
+}
+
+@keyframes edge-flow {
+  to {
+    stroke-dashoffset: -10;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    scroll-behavior: auto !important;
+    transition-duration: 0.01ms !important;
+  }
+
+  .typing-caret {
+    animation: none;
+    visibility: visible;
+  }
 }
 
 @media (max-width: 900px) {
@@ -1158,7 +1253,7 @@ kbd {
 
   .page-heading h1,
   .workflow-header h1 {
-    font-size: 24px;
+    font-size: 26px;
   }
 
   .welcome-card {
@@ -1171,7 +1266,7 @@ kbd {
   }
 
   .welcome-copy h2 {
-    font-size: 24px;
+    font-size: 28px;
   }
 
   .welcome-art {
@@ -1248,7 +1343,7 @@ kbd {
   .canvas-hint {
     bottom: 8px;
     max-width: calc(100% - 20px);
-    font-size: 8px;
+    font-size: 10px;
     text-align: center;
   }
 }
