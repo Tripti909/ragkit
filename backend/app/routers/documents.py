@@ -39,6 +39,24 @@ logger = logging.getLogger(__name__)
 router = APIRouter(prefix="/documents", tags=["documents"])
 
 
+def _embedding_failure_detail(exc: GeminiServiceError) -> str:
+    provider_error = exc.__cause__
+    status_code = getattr(provider_error, "code", None)
+    if status_code in {401, 403}:
+        return (
+            "Gemini rejected the API key or embedding access. Check the API key "
+            "and Gemini API access for its Google project."
+        )
+    if status_code == 429:
+        return (
+            "Gemini embedding quota or rate limit was reached. Check the project's "
+            "embedding quota and try again later."
+        )
+    if isinstance(status_code, int) and status_code >= 500:
+        return "Gemini embeddings are temporarily unavailable. Please try again later."
+    return "The embedding service could not process this PDF."
+
+
 @router.post("", response_model=DocumentResponse, status_code=201)
 def upload_document(
     file: UploadFile = File(...),
@@ -89,10 +107,13 @@ def upload_document(
             settings=settings,
         )
     except GeminiServiceError as exc:
-        logger.warning("Gemini embedding failed for uploaded PDF: %s", exc)
+        logger.warning(
+            "Gemini embedding failed for uploaded PDF: %s",
+            exc.__cause__ or exc,
+        )
         raise HTTPException(
             status_code=502,
-            detail="The embedding service could not process this PDF.",
+            detail=_embedding_failure_detail(exc),
         ) from exc
     finally:
         gemini_client.close()
@@ -252,10 +273,14 @@ def reindex_document(
             settings=settings,
         )
     except GeminiServiceError as exc:
-        logger.warning("Gemini embedding failed while re-indexing %s", document_id)
+        logger.warning(
+            "Gemini embedding failed while re-indexing %s: %s",
+            document_id,
+            exc.__cause__ or exc,
+        )
         raise HTTPException(
             status_code=502,
-            detail="The embedding service could not re-index this PDF.",
+            detail=_embedding_failure_detail(exc),
         ) from exc
     finally:
         gemini_client.close()

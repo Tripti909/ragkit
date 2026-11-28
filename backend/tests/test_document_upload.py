@@ -14,6 +14,7 @@ from app.database import create_database_engine, init_db
 from app.integrations import create_chroma_client, create_chroma_collection
 from app.models import Document, Project, SHARED_DEMO_PROJECT_ID
 from app.routers.documents import (
+    _embedding_failure_detail,
     delete_document,
     list_documents,
     reindex_document,
@@ -21,6 +22,7 @@ from app.routers.documents import (
 )
 from app.settings import Settings
 from app.schemas.rag import FALLBACK_ANSWER, GroundedAnswerDraft
+from app.services.gemini import GeminiServiceError
 from app.services.rag import answer_question
 
 
@@ -370,6 +372,20 @@ class DocumentUploadTests(unittest.TestCase):
             upload_document(upload, self.db, None)
 
         self.assertEqual(raised.exception.status_code, 415)
+
+    def test_embedding_failures_explain_access_and_quota_errors(self) -> None:
+        class ProviderError(RuntimeError):
+            def __init__(self, code: int) -> None:
+                super().__init__("provider response")
+                self.code = code
+
+        access_error = GeminiServiceError("embedding failed")
+        access_error.__cause__ = ProviderError(403)
+        quota_error = GeminiServiceError("embedding failed")
+        quota_error.__cause__ = ProviderError(429)
+
+        self.assertIn("API key", _embedding_failure_detail(access_error))
+        self.assertIn("quota or rate limit", _embedding_failure_detail(quota_error))
 
     @staticmethod
     def _make_pdf(text: str) -> bytes:
