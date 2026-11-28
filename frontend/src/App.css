@@ -2923,6 +2923,23 @@ kbd {
   gap: 7px;
 }
 
+.workflow-run-query {
+  width: 220px;
+  min-width: 150px;
+  padding: 7px 9px;
+  color: var(--text-primary);
+  font: inherit;
+  font-size: 11px;
+  background: var(--surface-raised);
+  border: 1px solid var(--border);
+  border-radius: 6px;
+}
+
+.workflow-run-query:focus {
+  border-color: var(--accent);
+  outline: none;
+}
+
 .canvas-save-state {
   white-space: nowrap;
 }

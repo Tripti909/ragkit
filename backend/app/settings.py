@@ -1,7 +1,7 @@
 from functools import lru_cache
 from pathlib import Path
 
-from pydantic import Field, SecretStr, model_validator
+from pydantic import AliasChoices, Field, SecretStr, model_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 
@@ -16,8 +16,14 @@ class Settings(BaseSettings):
     chroma_persist_directory: Path = Path("data/chroma")
     chroma_collection_name: str = "ragkit_documents"
     gemini_api_key: SecretStr | None = None
-    demo_access_password: SecretStr | None = None
-    demo_token_secret: SecretStr | None = None
+    demo_access_password: SecretStr | None = Field(
+        default=None,
+        validation_alias=AliasChoices("RAGKIT_DEMO_PASSWORD", "DEMO_ACCESS_PASSWORD"),
+    )
+    demo_token_secret: SecretStr | None = Field(
+        default=None,
+        validation_alias=AliasChoices("RAGKIT_DEMO_TOKEN_SECRET", "DEMO_TOKEN_SECRET"),
+    )
     demo_token_ttl_seconds: int = Field(default=14_400, ge=300, le=86_400)
     gemini_model: str = "gemini-2.5-flash"
     gemini_embedding_model: str = "gemini-embedding-001"

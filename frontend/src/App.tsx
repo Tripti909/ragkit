@@ -75,7 +75,18 @@ import {
 } from 'lucide-react'
 import '@xyflow/react/dist/style.css'
 import './App.css'
-import { ApiError, apiRequest, demoAccessEnabled } from './lib/api'
+import {
+  ApiError,
+  apiRequest,
+  demoAccessEnabled,
+  streamPipelineRun,
+  uploadPdf,
+  type ApiChatResult,
+  type ApiDocument,
+  type ApiExecution,
+  type ApiNodeTrace,
+  type ApiRetrievedChunk,
+} from './lib/api'
 
 type Theme = 'dark' | 'light'
 type Page = 'overview' | 'projects' | 'knowledge' | 'workflows' | 'playground'
@@ -149,7 +160,7 @@ type WorkflowNodeData = {
 }
 
 type WorkflowNode = Node<WorkflowNodeData, 'pipeline'>
-type NodeRunStatus = 'pending' | 'running' | 'completed' | 'failed'
+type NodeRunStatus = 'pending' | 'running' | 'completed' | 'failed' | 'skipped'
 type SampleNodeRun = {
   status: NodeRunStatus
   duration: string
@@ -954,8 +965,21 @@ function App() {
     markWorkflowDirty()
   }
 
-  function saveWorkflow() {
+  async function saveWorkflow() {
     const payload = createPipelinePayload(workflowName, nodes, edges)
+    if (demoAccessEnabled) {
+      try {
+        await apiRequest('api/pipelines/validate', { method: 'POST', body: payload })
+        await apiRequest('api/pipelines', { method: 'POST', body: payload })
+        setWorkflowDirty(false)
+        setWorkflowHasSaved(true)
+        setWorkflowNotice('Workflow validated and saved to the shared server.')
+      } catch (error) {
+        setWorkflowNotice(`Could not save workflow: ${getErrorMessage(error)}`)
+      }
+      return
+    }
+
     try {
       window.localStorage.setItem('ragkit-workflow-draft', JSON.stringify(payload))
       setWorkflowDirty(false)
@@ -1614,7 +1638,7 @@ function ProjectDialog({
 type SampleDocument = {
   id: string
   fileName: string
-  state: 'processing' | 'indexed' | 'failed'
+  state: 'uploaded' | 'processing' | 'indexed' | 'failed'
   description: string
   progress?: number
   pageCount?: number
@@ -1622,6 +1646,7 @@ type SampleDocument = {
   updatedLabel: string
   preview: string
   highlight: string
+  isSample?: boolean
 }
 
 const sampleDocuments: SampleDocument[] = [
@@ -1799,25 +1824,130 @@ function KnowledgeBase() {
   const fileInput = useRef<HTMLInputElement | null>(null)
   const [selectedFiles, setSelectedFiles] = useState<File[]>([])
   const [uploadError, setUploadError] = useState<string | null>(null)
+  const [documentNotice, setDocumentNotice] = useState('')
+  const [apiDocuments, setApiDocuments] = useState<ApiDocument[]>([])
+  const [documentsLoading, setDocumentsLoading] = useState(demoAccessEnabled)
+  const [isUploading, setIsUploading] = useState(false)
   const [isDragging, setIsDragging] = useState(false)
   const [previewDocument, setPreviewDocument] = useState<SampleDocument | null>(null)
+
+  useEffect(() => {
+    if (!demoAccessEnabled) return
+    let active = true
+    apiRequest<ApiDocument[]>('api/documents')
+      .then((documents) => {
+        if (active) setApiDocuments(documents)
+      })
+      .catch((error: unknown) => {
+        if (active) setUploadError(`Could not load server documents: ${getErrorMessage(error)}`)
+      })
+      .finally(() => {
+        if (active) setDocumentsLoading(false)
+      })
+    return () => {
+      active = false
+    }
+  }, [])
+
+  async function refreshDocuments() {
+    const documents = await apiRequest<ApiDocument[]>('api/documents')
+    setApiDocuments(documents)
+  }
 
   function addFiles(files: FileList | File[]) {
     const incomingFiles = Array.from(files)
     const pdfFiles = incomingFiles.filter(
       (file) => file.type === 'application/pdf' || file.name.toLowerCase().endsWith('.pdf'),
     )
+    const tooLarge = pdfFiles.filter((file) => file.size > 20 * 1024 * 1024)
+    const readyFiles = pdfFiles.filter((file) => file.size <= 20 * 1024 * 1024)
+    const errors = [
+      pdfFiles.length !== incomingFiles.length ? 'Only PDF files are supported.' : '',
+      tooLarge.length > 0 ? 'Each PDF must be 20 MB or smaller.' : '',
+    ].filter(Boolean)
 
-    setUploadError(
-      pdfFiles.length === incomingFiles.length
-        ? null
-        : 'Only PDF files are supported. Choose a PDF and try again.',
-    )
+    setUploadError(errors.join(' '))
 
-    if (pdfFiles.length > 0) {
-      setSelectedFiles((currentFiles) => [...currentFiles, ...pdfFiles])
+    if (readyFiles.length > 0) {
+      setSelectedFiles((currentFiles) => [...currentFiles, ...readyFiles])
     }
   }
+
+  async function uploadSelectedFiles() {
+    if (!demoAccessEnabled || selectedFiles.length === 0 || isUploading) return
+    setIsUploading(true)
+    setUploadError(null)
+    setDocumentNotice('')
+    const uploaded = new Set<File>()
+    const failures: string[] = []
+
+    for (const file of selectedFiles) {
+      try {
+        await uploadPdf(file)
+        uploaded.add(file)
+      } catch (error) {
+        failures.push(`${file.name}: ${getErrorMessage(error)}`)
+      }
+    }
+
+    setSelectedFiles((currentFiles) => currentFiles.filter((file) => !uploaded.has(file)))
+    try {
+      await refreshDocuments()
+    } catch (error) {
+      failures.push(`Could not refresh the document list: ${getErrorMessage(error)}`)
+    }
+    if (uploaded.size > 0) {
+      setDocumentNotice(`Indexed ${uploaded.size} PDF${uploaded.size === 1 ? '' : 's'} on the server.`)
+    }
+    if (failures.length > 0) setUploadError(failures.join(' '))
+    setIsUploading(false)
+  }
+
+  async function reindexDocument(document: ApiDocument) {
+    setDocumentNotice('')
+    setUploadError(null)
+    try {
+      await apiRequest<ApiDocument>(
+        `api/documents/${encodeURIComponent(document.id)}/reindex`,
+        { method: 'POST' },
+      )
+      await refreshDocuments()
+      setDocumentNotice(`Re-indexed "${document.filename}".`)
+    } catch (error) {
+      setUploadError(`Could not re-index "${document.filename}": ${getErrorMessage(error)}`)
+    }
+  }
+
+  async function deleteDocument(document: ApiDocument) {
+    if (!window.confirm(`Delete "${document.filename}" and its indexed content?`)) return
+    setDocumentNotice('')
+    setUploadError(null)
+    try {
+      await apiRequest<void>(`api/documents/${encodeURIComponent(document.id)}`, {
+        method: 'DELETE',
+      })
+      setApiDocuments((currentDocuments) =>
+        currentDocuments.filter((item) => item.id !== document.id),
+      )
+      setDocumentNotice(`Deleted "${document.filename}".`)
+    } catch (error) {
+      setUploadError(`Could not delete "${document.filename}": ${getErrorMessage(error)}`)
+    }
+  }
+
+  const displayedDocuments: SampleDocument[] = demoAccessEnabled
+    ? apiDocuments.map((document) => ({
+      id: document.id,
+      fileName: document.filename,
+      state: document.status,
+      description: `${formatFileSize(document.sizeBytes)} · Server document`,
+      pageCount: document.pageCount ?? undefined,
+      chunkCount: document.chunkCount,
+      updatedLabel: formatUpdatedLabel(document.updatedAt),
+      preview: '',
+      highlight: '',
+    }))
+    : sampleDocuments.map((document) => ({ ...document, isSample: true }))
 
   function handleFileChange(event: ChangeEvent<HTMLInputElement>) {
     if (event.currentTarget.files) {
@@ -1862,9 +1992,9 @@ function KnowledgeBase() {
 
       <div className="preview-notice" role="note">
         <AlertCircle size={16} />
-        <span>
-          Upload and processing are UI previews for now. Files are only held temporarily in this
-          page; nothing is sent to a server.
+        <span>{demoAccessEnabled
+          ? 'PDFs are uploaded to the RagKit API, indexed with Gemini embeddings, and stored in the configured server storage.'
+          : 'Preview mode: files selected here are not uploaded. Configure the API URL to enable server indexing.'}
         </span>
       </div>
 
@@ -1895,15 +2025,16 @@ function KnowledgeBase() {
           {uploadError}
         </div>
       )}
+      {documentNotice && <div className="project-notice" role="status">{documentNotice}</div>}
 
       {selectedFiles.length > 0 && (
         <section className="selected-files-panel">
           <div className="list-heading">
             <div>
               <h2>Selected files</h2>
-              <p>Ready to upload when the backend is connected.</p>
+              <p>{demoAccessEnabled ? 'Upload these PDFs to the shared knowledge base.' : 'Files remain in this page preview.'}</p>
             </div>
-            <span className="sample-chip">LOCAL ONLY</span>
+            <span className="sample-chip">{demoAccessEnabled ? 'READY' : 'LOCAL ONLY'}</span>
           </div>
           <ul className="file-list">
             {selectedFiles.map((file, index) => (
@@ -1929,6 +2060,17 @@ function KnowledgeBase() {
               </li>
             ))}
           </ul>
+          {demoAccessEnabled && (
+            <button
+              className="button button-primary"
+              disabled={isUploading || selectedFiles.length === 0}
+              onClick={() => void uploadSelectedFiles()}
+              type="button"
+            >
+              {isUploading ? <Loader2 className="spinning-icon" size={15} /> : <Upload size={15} />}
+              {isUploading ? 'Uploading and indexing…' : 'Upload selected PDFs'}
+            </button>
+          )}
         </section>
       )}
 
@@ -1936,12 +2078,20 @@ function KnowledgeBase() {
         <div className="list-heading">
           <div>
             <h2>Documents</h2>
-            <p>Example document states and content metrics.</p>
+            <p>{demoAccessEnabled ? 'Documents indexed in the shared knowledge base.' : 'Example document states and content metrics.'}</p>
           </div>
-          <span className="sample-chip">SAMPLE DATA</span>
+          <span className="sample-chip">{demoAccessEnabled ? 'SERVER DATA' : 'SAMPLE DATA'}</span>
         </div>
+        {documentsLoading ? (
+          <p role="status">Loading server documents…</p>
+        ) : displayedDocuments.length === 0 ? (
+          <div className="project-empty-state">
+            <h2>No PDFs indexed yet</h2>
+            <p>Upload a PDF above to add searchable knowledge.</p>
+          </div>
+        ) : (
         <div className="document-list" role="list">
-          {sampleDocuments.map((item) => (
+          {displayedDocuments.map((item) => (
             <article className={`document-row ${item.state}`} key={item.id} role="listitem">
               <span className="file-type-icon"><FileText size={17} /></span>
               <span className="document-row-copy">
@@ -1966,30 +2116,65 @@ function KnowledgeBase() {
                 {item.state === 'processing' && <Loader2 className="spinning-icon" size={13} />}
                 {item.state === 'indexed' && <CheckCircle2 size={13} />}
                 {item.state === 'failed' && <AlertCircle size={13} />}
-                {item.state === 'indexed' ? 'Indexed' : item.state === 'processing' ? 'Processing' : 'Failed'}
+                {item.state === 'indexed'
+                  ? 'Indexed'
+                  : item.state === 'processing'
+                    ? 'Processing'
+                    : item.state === 'uploaded'
+                      ? 'Uploaded'
+                      : 'Failed'}
               </span>
               <span className="document-row-metrics">
                 {item.state === 'indexed'
                   ? `${item.pageCount} pages · ${item.chunkCount} chunks`
                   : item.state === 'processing'
                     ? `${item.pageCount} pages · ${item.progress}%`
-                    : 'No indexed content'}
+                    : item.state === 'uploaded'
+                      ? 'Waiting for indexing'
+                      : 'No indexed content'}
               </span>
               <span className="document-row-updated">{item.updatedLabel}</span>
               <button
                 className="document-preview-button"
-                disabled={item.state !== 'indexed'}
+                disabled={item.state !== 'indexed' || !item.isSample}
                 onClick={() => setPreviewDocument(item)}
                 type="button"
               >
                 <Eye size={14} />
-                {item.state === 'indexed' ? 'Preview' : 'Unavailable'}
+                {item.isSample ? 'Preview' : 'No preview'}
               </button>
+              {demoAccessEnabled && (() => {
+                const document = apiDocuments.find((entry) => entry.id === item.id)
+                return document ? (
+                  <>
+                    <button
+                      className="icon-button"
+                      disabled={document.status !== 'indexed'}
+                      onClick={() => void reindexDocument(document)}
+                      title={`Re-index ${document.filename}`}
+                      type="button"
+                    >
+                      <RotateCcw size={14} />
+                    </button>
+                    <button
+                      className="icon-button project-delete-button"
+                      onClick={() => void deleteDocument(document)}
+                      title={`Delete ${document.filename}`}
+                      type="button"
+                    >
+                      <Trash2 size={14} />
+                    </button>
+                  </>
+                ) : null
+              })()}
             </article>
           ))}
         </div>
+        )}
         <p className="document-library-disclaimer">
-          These example documents are separate from PDFs selected above and do not reflect server indexing.
+          {demoAccessEnabled
+            ? 'Render Free uses ephemeral storage: uploaded documents may be lost after a restart or redeploy.'
+            : 'Example documents are separate from PDFs selected above and do not reflect server indexing.'}
         </p>
       </section>
       {previewDocument && (
@@ -2002,7 +2187,258 @@ function KnowledgeBase() {
   )
 }
 
+type ChatTurn = {
+  id: string
+  role: 'user' | 'assistant'
+  text: string
+  result?: ApiChatResult
+}
+
 function ChatPlayground() {
+  return demoAccessEnabled ? <ConnectedChatPlayground /> : <SampleChatPlayground />
+}
+
+function ConnectedChatPlayground() {
+  const [message, setMessage] = useState('')
+  const [chatError, setChatError] = useState('')
+  const [messages, setMessages] = useState<ChatTurn[]>([])
+  const [isSending, setIsSending] = useState(false)
+  const [selectedChunkId, setSelectedChunkId] = useState('')
+  const sourcePanel = useRef<HTMLElement | null>(null)
+  const sourcePage = useRef<HTMLDivElement | null>(null)
+  const latestResult = [...messages].reverse().find((turn) => turn.result)?.result
+  const selectedChunk = latestResult?.retrievedChunks.find(
+    (chunk) => chunk.chunkId === selectedChunkId,
+  ) ?? latestResult?.retrievedChunks[0]
+  const groundingChecks = latestResult?.groundingChecks
+    ? [
+      { label: 'Evidence retrieved', passed: latestResult.groundingChecks.evidenceRetrieved },
+      { label: 'Evidence above threshold', passed: latestResult.groundingChecks.evidenceAboveThreshold },
+      { label: 'Model supports answer', passed: latestResult.groundingChecks.modelSupported },
+      { label: 'Citations present', passed: latestResult.groundingChecks.citationsPresent },
+      { label: 'Citations valid', passed: latestResult.groundingChecks.citationsValid },
+      { label: 'Answer is non-empty', passed: latestResult.groundingChecks.answerNonempty },
+    ]
+    : []
+
+  async function handleSubmit(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault()
+    const query = message.trim()
+    if (!query || isSending) return
+
+    setChatError('')
+    setMessage('')
+    setMessages((currentMessages) => [
+      ...currentMessages,
+      { id: String(Date.now()), role: 'user', text: query },
+    ])
+    setIsSending(true)
+    try {
+      const result = await apiRequest<ApiChatResult>('api/chat', {
+        method: 'POST',
+        body: { query },
+      })
+      setMessages((currentMessages) => [
+        ...currentMessages,
+        { id: `${Date.now()}-answer`, role: 'assistant', text: result.answer, result },
+      ])
+      setSelectedChunkId(result.retrievedChunks[0]?.chunkId ?? '')
+    } catch (error) {
+      setChatError(`Could not get an answer: ${getErrorMessage(error)}`)
+    } finally {
+      setIsSending(false)
+    }
+  }
+
+  return (
+    <div className="page-content chat-page">
+      <section className="page-heading">
+        <div>
+          <div className="eyebrow"><span className="eyebrow-dot" /> ASK YOUR KNOWLEDGE</div>
+          <h1>Chat playground</h1>
+          <p>Ask a question and inspect the server’s retrieved evidence and citations.</p>
+        </div>
+      </section>
+
+      <div className="preview-notice" role="note">
+        <Activity size={16} />
+        <span>Connected to the RagKit API. Responses and retrieval details below are from this request.</span>
+      </div>
+
+      <div className="chat-layout">
+        <section className="chat-card">
+          <div className="chat-card-header">
+            <div className="chat-title">
+              <span className="chat-title-icon"><MessageSquare size={16} /></span>
+              <div><h2>ragKit assistant</h2><p>Live API conversation</p></div>
+            </div>
+            <span className="processing-badge indexed"><CheckCircle2 size={13} /> Connected</span>
+          </div>
+
+          <div className="conversation">
+            {messages.length === 0
+              ? <p className="chat-empty-state">Ask a question about an indexed PDF.</p>
+              : messages.map((turn) => (
+                <article
+                  className={`message ${turn.role === 'user' ? 'user-message' : 'assistant-message'}`}
+                  key={turn.id}
+                >
+                  <span className="message-label">{turn.role === 'user' ? 'YOU' : 'RAGKIT'}</span>
+                  <p>{turn.text}</p>
+                  {turn.result?.citations.map((citation) => (
+                    <button
+                      className="citation-chip"
+                      key={`${citation.sourceId}-${citation.pageNumber}`}
+                      onClick={() => {
+                        const chunk = turn.result?.retrievedChunks.find(
+                          (item) => item.sourceId === citation.sourceId,
+                        )
+                        if (chunk) setSelectedChunkId(chunk.chunkId)
+                        sourcePanel.current?.scrollIntoView({ behavior: 'smooth' })
+                      }}
+                      type="button"
+                    >
+                      <FileText size={14} />
+                      {citation.filename} · p. {citation.pageNumber}
+                      <ArrowRight size={13} />
+                    </button>
+                  ))}
+                </article>
+              ))}
+            {isSending && <p role="status">Retrieving evidence and generating an answer…</p>}
+          </div>
+
+          {chatError && (
+            <div className="inline-error chat-error" role="alert">
+              <AlertCircle size={16} /> {chatError}
+            </div>
+          )}
+
+          <form className="chat-composer" onSubmit={(event) => void handleSubmit(event)}>
+            <label className="visually-hidden" htmlFor="chat-message">Ask a question</label>
+            <textarea
+              id="chat-message"
+              onChange={(event) => setMessage(event.currentTarget.value)}
+              placeholder="Ask a question about your sources..."
+              rows={2}
+              value={message}
+              disabled={isSending}
+            />
+            <div className="composer-footer">
+              <span>Answers include citations and retrieved passages.</span>
+              <button
+                className="send-button"
+                disabled={!message.trim() || isSending}
+                type="submit"
+                aria-label="Send question"
+              >
+                {isSending ? <Loader2 className="spinning-icon" size={16} /> : <Send size={16} />}
+              </button>
+            </div>
+          </form>
+        </section>
+
+        <aside className="source-preview-card retrieval-inspector" id="source-preview" ref={sourcePanel}>
+          <div className="source-preview-header">
+            <div><span className="eyebrow">RETRIEVAL INSPECTOR</span><h2>Retrieved passages</h2></div>
+          </div>
+          <div className="retrieval-inspector-summary">
+            <Search size={16} />
+            <span>
+              <strong>{latestResult?.retrievedChunks.length ?? 0} passages</strong>
+              <small>Returned for the latest question</small>
+            </span>
+          </div>
+
+          <section className="grounding-check" aria-label="Grounding check">
+            <div className="grounding-check-heading">
+              <div><h3>Grounding check</h3><p>Evidence and citation validation</p></div>
+              <strong className={latestResult?.grounded ? 'supported' : 'unsupported'}>
+                {latestResult ? (latestResult.grounded ? 'Grounded' : 'Insufficient evidence') : 'No answer yet'}
+              </strong>
+            </div>
+            {groundingChecks.length > 0 && (
+              <ul className="grounding-claim-list">
+                {groundingChecks.map((check) => (
+                  <li className="grounding-claim" key={check.label}>
+                    {check.passed === null
+                      ? <CircleHelp size={14} />
+                      : check.passed
+                        ? <CheckCircle2 size={14} />
+                        : <AlertCircle size={14} />}
+                    <div>
+                      <strong>{check.label}</strong>
+                      <span>{check.passed === null ? 'Not reported' : check.passed ? 'Yes' : 'No'}</span>
+                    </div>
+                  </li>
+                ))}
+              </ul>
+            )}
+          </section>
+
+          <section className="retrieved-chunks" aria-label="Ranked retrieved passages">
+            <div className="retrieved-chunks-heading"><h3>Retrieved chunks</h3><span>Rank · similarity</span></div>
+            <div className="retrieved-chunk-list">
+              {latestResult?.retrievedChunks.map((chunk: ApiRetrievedChunk) => (
+                <button
+                  aria-pressed={selectedChunk?.chunkId === chunk.chunkId}
+                  className={`retrieved-chunk ${selectedChunk?.chunkId === chunk.chunkId ? 'selected' : ''}`}
+                  key={chunk.chunkId}
+                  onClick={() => setSelectedChunkId(chunk.chunkId)}
+                  type="button"
+                >
+                  <span className="retrieved-chunk-meta">
+                    <strong>#{chunk.rank} · {chunk.filename} · p. {chunk.pageNumber}</strong>
+                    <span>{chunk.similarityScore.toFixed(2)}</span>
+                  </span>
+                  <span className="retrieved-chunk-section">{chunk.sourceId}</span>
+                  <span className="retrieved-chunk-text">{chunk.text}</span>
+                </button>
+              ))}
+              {latestResult && latestResult.retrievedChunks.length === 0 && (
+                <p className="chat-empty-state">No passages met the configured evidence threshold.</p>
+              )}
+            </div>
+          </section>
+
+          {selectedChunk && (
+            <section className="selected-source-preview" ref={sourcePage}>
+              <div className="selected-source-heading">
+                <div><span className="eyebrow">SOURCE PREVIEW</span><h3>Selected passage</h3></div>
+              </div>
+              <div className="source-file-meta">
+                <span className="file-type-icon"><FileText size={17} /></span>
+                <span className="file-row-copy">
+                  <span className="file-name">{selectedChunk.filename}</span>
+                  <span className="file-size">Page {selectedChunk.pageNumber} · Rank {selectedChunk.rank}</span>
+                </span>
+              </div>
+              <div className="source-page">
+                <div className="source-page-label">{selectedChunk.filename.toUpperCase()} · PAGE {selectedChunk.pageNumber}</div>
+                <p>{selectedChunk.text}</p>
+              </div>
+              <div className="source-relevance">
+                <span>Similarity score · rank {selectedChunk.rank}</span>
+                <strong>{selectedChunk.similarityScore.toFixed(2)}</strong>
+              </div>
+            </section>
+          )}
+
+          {latestResult?.timings && (
+            <details className="run-data-section">
+              <summary>Prompt and timing details</summary>
+              <p>Total: {latestResult.timings.totalMs ?? 0} ms · Retrieval: {latestResult.timings.retrievalMs ?? 0} ms · Generation: {latestResult.timings.generationMs ?? 0} ms</p>
+              {latestResult.prompt && <pre>{latestResult.prompt}</pre>}
+            </details>
+          )}
+          <p className="source-preview-footnote">All passages, scores, citations, and timings come from the API response.</p>
+        </aside>
+      </div>
+    </div>
+  )
+}
+
+function SampleChatPlayground() {
   const [message, setMessage] = useState('')
   const [chatError, setChatError] = useState<string | null>(null)
   const [selectedChunkId, setSelectedChunkId] = useState(sampleRetrievedChunks[0].id)
@@ -2306,6 +2742,10 @@ function WorkflowBuilderCanvas({
   const [viewMode, setViewMode] = useState<'builder' | 'execution'>('builder')
   const [isLogOpen, setIsLogOpen] = useState(false)
   const [isReplaying, setIsReplaying] = useState(false)
+  const [runQuery, setRunQuery] = useState('')
+  const [executionStatus, setExecutionStatus] = useState<ApiExecution['status'] | 'idle'>('idle')
+  const [execution, setExecution] = useState<ApiExecution | null>(null)
+  const [executionTrace, setExecutionTrace] = useState<ApiNodeTrace[]>([])
   const [traceStep, setTraceStep] = useState(
     initialNodes.findIndex((node) => node.data.pipelineType === 'llm'),
   )
@@ -2316,13 +2756,27 @@ function WorkflowBuilderCanvas({
   const activeNode = nodes.find((node) => node.id === selectedNodeId)
   const payload = createPipelinePayload(workflowName, nodes, edges)
   const workflowJSON = JSON.stringify(payload, null, 2)
-  const runtimeNodes = nodes.map((node, index) => ({
-    ...node,
-    data: {
-      ...node.data,
-      run: getSampleNodeRun(node, index, traceStep, isReplaying, failureNodeIndex),
-    },
-  }))
+  const traceByNodeId = new Map(executionTrace.map((trace) => [trace.nodeId, trace]))
+  const runtimeNodes = nodes.map((node, index) => {
+    const trace = traceByNodeId.get(node.id)
+    const run: SampleNodeRun = demoAccessEnabled
+      ? trace
+        ? {
+          status: trace.status,
+          duration: `${(trace.durationMs / 1000).toFixed(2)} s`,
+          input: JSON.stringify(trace.input, null, 2),
+          output: JSON.stringify(trace.output, null, 2) ?? 'No output',
+          error: trace.error ?? undefined,
+        }
+        : {
+          status: 'pending',
+          duration: '—',
+          input: 'Waiting for execution',
+          output: 'Not run',
+        }
+      : getSampleNodeRun(node, index, traceStep, isReplaying, failureNodeIndex)
+    return { ...node, data: { ...node.data, run } }
+  })
   const runtimeActiveNode = runtimeNodes.find((node) => node.id === selectedNodeId)
 
   useEffect(() => {
@@ -2371,6 +2825,10 @@ function WorkflowBuilderCanvas({
 
   function showExecutionView() {
     setViewMode('execution')
+    if (demoAccessEnabled) {
+      setSelectedNodeId(executionTrace.find((trace) => trace.status === 'failed')?.nodeId ?? nodes[0]?.id ?? null)
+      return
+    }
     setTraceStep(failureNodeIndex)
     setIsReplaying(false)
     setShowDebug(false)
@@ -2379,6 +2837,10 @@ function WorkflowBuilderCanvas({
   }
 
   function replaySampleTrace() {
+    if (demoAccessEnabled) {
+      void runPipeline()
+      return
+    }
     setTraceStep(0)
     setIsReplaying(true)
     setSelectedNodeId(nodes[0]?.id ?? null)
@@ -2468,13 +2930,75 @@ function WorkflowBuilderCanvas({
     onMarkDirty()
   }
 
-  function handleTest() {
+  async function handleTest() {
     const issues = validateWorkflow(nodes, edges)
-    onNotice(
-      issues.length
-        ? `Local validation found issues: ${issues.join(' ')}`
-        : `Local checks passed for ${nodes.length} nodes and ${edges.length} connections. This did not run the pipeline.`,
-    )
+    if (issues.length) {
+      onNotice(`Local validation found issues: ${issues.join(' ')}`)
+      return
+    }
+    if (!demoAccessEnabled) {
+      onNotice(`Local checks passed for ${nodes.length} nodes and ${edges.length} connections. This did not run the pipeline.`)
+      return
+    }
+    try {
+      const result = await apiRequest<{ valid: boolean; executionOrder: string[] }>(
+        'api/pipelines/validate',
+        { method: 'POST', body: payload },
+      )
+      onNotice(`Backend validation passed. Execution order: ${result.executionOrder.join(' → ')}.`)
+    } catch (error) {
+      onNotice(`Backend validation failed: ${getErrorMessage(error)}`)
+    }
+  }
+
+  async function runPipeline() {
+    if (!demoAccessEnabled) {
+      onNotice('Run is unavailable until the backend is connected. No run was started.')
+      return
+    }
+    const issues = validateWorkflow(nodes, edges)
+    if (issues.length) {
+      onNotice(`Fix these workflow issues before running: ${issues.join(' ')}`)
+      return
+    }
+    if (!runQuery.trim()) {
+      onNotice('Enter a question for the pipeline before running it.')
+      return
+    }
+
+    setExecution(null)
+    setExecutionTrace([])
+    setExecutionStatus('running')
+    setViewMode('execution')
+    setIsReplaying(false)
+    onNotice('Validating and saving the workflow, then starting the pipeline…')
+
+    try {
+      await apiRequest('api/pipelines/validate', { method: 'POST', body: payload })
+      await apiRequest('api/pipelines', { method: 'POST', body: payload })
+      const result = await streamPipelineRun(
+        payload.id,
+        { query: runQuery.trim() },
+        (trace) => {
+          setExecutionTrace((current) => [
+            ...current.filter((item) => item.nodeId !== trace.nodeId),
+            trace,
+          ])
+          setSelectedNodeId(trace.nodeId)
+        },
+      )
+      setExecution(result)
+      setExecutionTrace(result.trace)
+      setExecutionStatus(result.status)
+      onNotice(
+        result.status === 'completed'
+          ? `Pipeline completed in ${((result.durationMs ?? 0) / 1000).toFixed(2)} seconds.`
+          : `Pipeline ${result.status}${result.error ? `: ${result.error}` : '.'}`,
+      )
+    } catch (error) {
+      setExecutionStatus('failed')
+      onNotice(`Pipeline run failed: ${getErrorMessage(error)}`)
+    }
   }
 
   const noticeIsError = /could not|invalid|missing node|found issues/i.test(workflowNotice)
@@ -2530,7 +3054,7 @@ function WorkflowBuilderCanvas({
             ) : (
               <>
                 <span>{workflowName}</span>
-                <span className="sample-chip">EXAMPLE TRACE</span>
+                {!demoAccessEnabled && <span className="sample-chip">EXAMPLE TRACE</span>}
               </>
             )}
           </div>
@@ -2544,6 +3068,18 @@ function WorkflowBuilderCanvas({
                 <Save size={14} />
                 Save
               </button>
+              {demoAccessEnabled && (
+                <>
+                  <label className="visually-hidden" htmlFor="workflow-run-query">Question to run</label>
+                  <input
+                    className="workflow-run-query"
+                    id="workflow-run-query"
+                    onChange={(event) => setRunQuery(event.currentTarget.value)}
+                    placeholder="Question to run with indexed PDFs"
+                    value={runQuery}
+                  />
+                </>
+              )}
               <button className="button button-secondary button-small" onClick={handleTest} type="button">
                 <FlaskConical size={14} />
                 Test
@@ -2559,28 +3095,37 @@ function WorkflowBuilderCanvas({
               </button>
               <button
                 className="button button-primary button-small"
-                onClick={() => onNotice('Run is unavailable until the backend executor is connected. No run was started.')}
-                title="Execution is not connected yet. No request will be sent."
+                disabled={demoAccessEnabled && executionStatus === 'running'}
+                onClick={() => void runPipeline()}
+                title={demoAccessEnabled ? 'Save and run this pipeline on the backend.' : 'Execution is not connected yet.'}
                 type="button"
               >
-                <Play size={14} />
-                Run
+                {demoAccessEnabled && executionStatus === 'running'
+                  ? <Loader2 className="spinning-icon" size={14} />
+                  : <Play size={14} />}
+                {demoAccessEnabled && executionStatus === 'running' ? 'Running…' : 'Run'}
               </button>
             </div>
           ) : (
             <div className="canvas-actions runtime-toolbar-actions">
               <span className="runtime-run-state">
-                <span className={`run-status-dot ${isReplaying ? 'running' : 'failed'}`} />
-                {isReplaying ? 'Replaying example' : 'Example run failed'}
+                <span className={`run-status-dot ${demoAccessEnabled ? executionStatus : isReplaying ? 'running' : 'failed'}`} />
+                {demoAccessEnabled
+                  ? executionStatus === 'idle' ? 'No run yet' : `Run ${executionStatus}`
+                  : isReplaying ? 'Replaying example' : 'Example run failed'}
               </span>
               <button
                 className="button button-secondary button-small"
-                disabled={isReplaying}
+                disabled={demoAccessEnabled ? executionStatus === 'running' : isReplaying}
                 onClick={replaySampleTrace}
                 type="button"
               >
-                {isReplaying ? <Loader2 className="spinning-icon" size={14} /> : <RotateCcw size={14} />}
-                {isReplaying ? 'Replaying…' : 'Replay example'}
+                {(demoAccessEnabled ? executionStatus === 'running' : isReplaying)
+                  ? <Loader2 className="spinning-icon" size={14} />
+                  : <RotateCcw size={14} />}
+                {demoAccessEnabled
+                  ? executionStatus === 'running' ? 'Running…' : 'Run again'
+                  : isReplaying ? 'Replaying…' : 'Replay example'}
               </button>
             </div>
           )}
@@ -2588,7 +3133,12 @@ function WorkflowBuilderCanvas({
         {viewMode === 'execution' && (
           <div className="runtime-preview-notice">
             <Activity size={14} />
-            <span>This is a simulated trace for the UI preview. It does not represent a real backend execution.</span>
+            <span>{demoAccessEnabled
+              ? execution
+                ? `Execution ${execution.id} · ${execution.durationMs ?? 0} ms total`
+                : 'Run the workflow to stream real node states, inputs, outputs, and errors from the backend.'
+              : 'This is a simulated trace for the UI preview. It does not represent a real backend execution.'}
+            </span>
           </div>
         )}
         {workflowNotice && (
@@ -2667,6 +3217,9 @@ function WorkflowBuilderCanvas({
             <RuntimeSummary
               nodes={runtimeNodes}
               isReplaying={isReplaying}
+              isLive={demoAccessEnabled}
+              status={executionStatus}
+              execution={execution}
             />
           )}
 
@@ -2716,7 +3269,7 @@ function WorkflowBuilderCanvas({
           >
             {viewMode === 'execution' ? (
               runtimeActiveNode
-                ? <NodeRunDetails node={runtimeActiveNode} />
+                ? <NodeRunDetails node={runtimeActiveNode} isLive={demoAccessEnabled} />
                 : <div className="inspector-empty">
                   <span className="inspector-empty-icon"><Activity size={17} /></span>
                   <h2>Select a run step</h2>
@@ -2729,10 +3282,13 @@ function WorkflowBuilderCanvas({
                     <h2>Workflow JSON</h2>
                     <p>Pipeline schema preview</p>
                   </div>
-                  <span className="sample-chip">LOCAL</span>
+                  <span className="sample-chip">{demoAccessEnabled ? 'SERVER' : 'LOCAL'}</span>
                 </div>
                 <pre>{workflowJSON}</pre>
-                <p className="inspector-footnote">This preview follows the shared pipeline shape. It has not been submitted to the backend.</p>
+                <p className="inspector-footnote">{demoAccessEnabled
+                  ? 'This JSON is validated and saved to the backend when you save or run the workflow.'
+                  : 'This preview follows the shared pipeline shape. It has not been submitted to the backend.'}
+                </p>
               </div>
             ) : activeNode ? (
               <NodeConfiguration
@@ -2757,6 +3313,7 @@ function WorkflowBuilderCanvas({
           <ExecutionLog
             nodes={runtimeNodes}
             isOpen={isLogOpen}
+            isLive={demoAccessEnabled}
             onToggle={() => setIsLogOpen((current) => !current)}
             onSelectNode={setSelectedNodeId}
           />
@@ -2804,9 +3361,15 @@ function RunStatusIcon({ status }: { status: NodeRunStatus }) {
 function RuntimeSummary({
   nodes,
   isReplaying,
+  isLive,
+  status,
+  execution,
 }: {
   nodes: WorkflowNode[]
   isReplaying: boolean
+  isLive: boolean
+  status: ApiExecution['status'] | 'idle'
+  execution: ApiExecution | null
 }) {
   const completed = nodes.filter((node) => node.data.run?.status === 'completed').length
   const failed = nodes.filter((node) => node.data.run?.status === 'failed').length
@@ -2817,20 +3380,32 @@ function RuntimeSummary({
     <aside className="node-library runtime-run-summary" aria-label="Execution summary">
       <div className="editor-panel-heading">
         <div>
-          <h2>Example run</h2>
-          <p>Simulated execution trace</p>
+          <h2>{isLive ? 'Run summary' : 'Example run'}</h2>
+          <p>{isLive ? 'Backend execution trace' : 'Simulated execution trace'}</p>
         </div>
-        <span className="sample-chip">SAMPLE</span>
+        {!isLive && <span className="sample-chip">SAMPLE</span>}
       </div>
       <div className="runtime-run-card">
-        <span className="runtime-run-card-icon"><AlertCircle size={16} /></span>
+        <span className="runtime-run-card-icon">
+          {status === 'completed' ? <CheckCircle2 size={16} /> : <AlertCircle size={16} />}
+        </span>
         <div>
             <strong>
-              {isReplaying
-                ? 'In progress'
-                : `Failed at ${nodes.find((node) => node.data.run?.status === 'failed')?.data.label ?? 'node'}`}
+              {isLive
+                ? status === 'idle'
+                  ? 'No execution yet'
+                  : status === 'running'
+                    ? 'Execution in progress'
+                    : status === 'failed'
+                      ? `Failed${nodes.find((node) => node.data.run?.status === 'failed')?.data.label
+                        ? ` at ${nodes.find((node) => node.data.run?.status === 'failed')?.data.label}`
+                        : ''}`
+                      : 'Execution completed'
+                : isReplaying
+                  ? 'In progress'
+                  : `Failed at ${nodes.find((node) => node.data.run?.status === 'failed')?.data.label ?? 'node'}`}
             </strong>
-          <small>{isReplaying ? 'Replaying sample events' : 'Run · example-024'}</small>
+          <small>{isLive ? execution?.id ?? 'Run the workflow to see the execution ID.' : isReplaying ? 'Replaying sample events' : 'Run · example-024'}</small>
         </div>
       </div>
       <div className="runtime-summary-stats">
@@ -2841,14 +3416,22 @@ function RuntimeSummary({
       </div>
       <div className="runtime-run-meta">
         <span><Clock3 size={13} /> Total duration</span>
-        <strong>{isReplaying ? '00:00…' : '4.70 s'}</strong>
+        <strong>{isLive
+          ? execution
+            ? `${((execution.durationMs ?? 0) / 1000).toFixed(2)} s`
+            : '—'
+          : isReplaying ? '00:00…' : '4.70 s'}
+        </strong>
       </div>
-      <p className="runtime-summary-note">All run details shown here are illustrative sample data.</p>
+      <p className="runtime-summary-note">{isLive
+        ? execution?.error ?? 'Node events and outputs are shown as they arrive from the API.'
+        : 'All run details shown here are illustrative sample data.'}
+      </p>
     </aside>
   )
 }
 
-function NodeRunDetails({ node }: { node: WorkflowNode }) {
+function NodeRunDetails({ node, isLive }: { node: WorkflowNode; isLive: boolean }) {
   const run: SampleNodeRun = node.data.run ?? {
     ...sampleRunDetails[node.data.pipelineType],
     status: 'pending',
@@ -2861,7 +3444,7 @@ function NodeRunDetails({ node }: { node: WorkflowNode }) {
       <div className="editor-panel-heading">
         <div>
           <h2>Node run details</h2>
-          <p>Selected step · example trace</p>
+          <p>{isLive ? 'Selected step · backend trace' : 'Selected step · example trace'}</p>
         </div>
       </div>
       <div className="selected-node-heading">
@@ -2890,7 +3473,10 @@ function NodeRunDetails({ node }: { node: WorkflowNode }) {
           <span>{run.error}</span>
         </div>
       )}
-      <p className="inspector-footnote">Sample values only; actual node I/O will appear after backend execution is connected.</p>
+      <p className="inspector-footnote">{isLive
+        ? 'Input, output, status, timing, and errors are reported by this backend execution.'
+        : 'Sample values only; actual node I/O will appear after backend execution is connected.'}
+      </p>
     </div>
   )
 }
@@ -2898,11 +3484,13 @@ function NodeRunDetails({ node }: { node: WorkflowNode }) {
 function ExecutionLog({
   nodes,
   isOpen,
+  isLive,
   onToggle,
   onSelectNode,
 }: {
   nodes: WorkflowNode[]
   isOpen: boolean
+  isLive: boolean
   onToggle: () => void
   onSelectNode: (nodeId: string) => void
 }) {
@@ -2917,13 +3505,13 @@ function ExecutionLog({
         <span className="execution-log-title">
           <PanelBottom size={15} />
           Execution log
-          <span className="sample-chip">SAMPLE</span>
+          {!isLive && <span className="sample-chip">SAMPLE</span>}
         </span>
         <span className="execution-log-toggle-copy">{isOpen ? 'Hide log' : 'Show log'}</span>
         <ChevronDown className={isOpen ? 'log-chevron open' : 'log-chevron'} size={15} />
       </button>
       {isOpen && (
-        <div className="execution-log-entries" role="list" aria-label="Example execution events">
+        <div className="execution-log-entries" role="list" aria-label={isLive ? 'Execution events' : 'Example execution events'}>
           {nodes.map((node) => {
             const run: SampleNodeRun = node.data.run ?? {
               ...sampleRunDetails[node.data.pipelineType],
@@ -2932,7 +3520,7 @@ function ExecutionLog({
             const message = run.status === 'failed'
               ? run.error ?? 'Step failed.'
               : run.status === 'running'
-                ? 'Step is currently running in this simulated replay.'
+                ? isLive ? 'Step is currently running.' : 'Step is currently running in this simulated replay.'
                 : run.status === 'pending'
                   ? 'Waiting for upstream steps.'
                   : run.output

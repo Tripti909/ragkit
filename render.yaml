@@ -1,0 +1,20 @@
+services:
+  - type: web
+    name: ragkit-api
+    runtime: python
+    plan: free
+    rootDir: backend
+    buildCommand: pip install .
+    startCommand: uvicorn app.main:app --host 0.0.0.0 --port $PORT
+    healthCheckPath: /health
+    envVars:
+      - key: PYTHON_VERSION
+        value: 3.12.8
+      - key: CORS_ORIGINS
+        value: '["https://ragkit.onrender.com"]'
+      - key: GEMINI_API_KEY
+        sync: false
+      - key: RAGKIT_DEMO_PASSWORD
+        sync: false
+      - key: RAGKIT_DEMO_TOKEN_SECRET
+        sync: false

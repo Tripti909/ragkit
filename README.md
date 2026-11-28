@@ -71,14 +71,19 @@ The frontend requests the team passphrase at runtime and keeps its short-lived b
 in memory only. Do not put the passphrase or token secret in Vite environment variables or
 the frontend bundle.
 
-The frontend is a Render Static Site (`frontend/render.yaml`). The backend is prepared for
-an Azure Ubuntu VM with a separate managed data disk and Caddy HTTPS reverse proxy. Follow
-the step-by-step guide in [deployment/azure/README.md](deployment/azure/README.md). The
-Azure setup is not deployed automatically; review credit eligibility and resource costs
-before creating any cloud resources. Set Render's `VITE_API_BASE_URL` to the Azure API
-HTTPS hostname and configure the backend's `CORS_ORIGINS` to the exact Render site origin.
-The VM keeps SQLite, Chroma vectors, and PDFs on its managed data disk. Keep one API instance
-because the current storage stack is not configured for multi-instance writes.
+The frontend is a Render Static Site (`frontend/render.yaml`); the root `render.yaml` defines
+the FastAPI service. To deploy the API on Render, create a Blueprint from this repository and
+set `GEMINI_API_KEY`, `RAGKIT_DEMO_PASSWORD` (at least 16 characters), and
+`RAGKIT_DEMO_TOKEN_SECRET` (at least 32 characters) in the API service's environment.
+These are server-side secrets; never add them to the frontend. The blueprint restricts CORS
+to `https://ragkit.onrender.com`. Set the frontend's `VITE_API_BASE_URL` to the API service's
+HTTPS URL (for example, `https://ragkit-api.onrender.com`) and redeploy the static site.
+
+Render Free is suitable only for a short demo: services may sleep while idle, and their
+filesystem is ephemeral, so SQLite data, uploaded PDFs, and Chroma vectors can disappear
+after a restart or redeploy. Keep one API instance because the storage stack is not configured
+for multi-instance writes. For durable hosting, follow the Azure VM guide in
+[deployment/azure/README.md](deployment/azure/README.md) and use persistent disk storage.
 
 ### Projects and knowledge-base lifecycle
 
