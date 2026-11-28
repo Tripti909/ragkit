@@ -120,6 +120,45 @@ Invoke-RestMethod -Method Post `
   -Body '{"query":"What does the guide say?"}'
 ```
 
+### Final verification and demo checklist
+
+Run the backend regression suite from the repository root. Tests use temporary SQLite and
+Chroma stores and mocked Gemini calls; they do not need your API key or make paid requests.
+
+```powershell
+backend\.venv\Scripts\python.exe -m unittest discover -s backend\tests
+```
+
+For a live local demo, start the API as shown above, then upload a text-based PDF and ask a
+question supported by its contents:
+
+```powershell
+$apiUrl = "http://127.0.0.1:8000"
+Invoke-RestMethod "$apiUrl/health"
+$document = curl.exe -sS -F "file=@C:\path\to\guide.pdf" "$apiUrl/api/documents" |
+  ConvertFrom-Json
+$document | Select-Object id, filename, status, pageCount, chunkCount
+Invoke-RestMethod -Method Post `
+  -Uri "$apiUrl/api/chat" `
+  -ContentType "application/json" `
+  -Body '{"query":"What does the guide say about setup?"}' |
+  ConvertTo-Json -Depth 8
+```
+
+Check that the chat response includes `grounded`, `citations`, `retrievedChunks` (including
+filename, page number, score, and rank), `prompt`, `timings`, and `groundingChecks`. Then ask
+a question clearly unrelated to the uploaded PDF. If retrieval finds no sufficiently similar
+evidence, the expected response is `grounded: false`, the standard fallback answer, and no
+citations. Grounding is threshold-based, so choose a question that does not overlap with the
+document.
+
+The automated suite also checks a PDF indexed into a real temporary Chroma collection,
+successful retrieval/citation, the unsupported-evidence fallback, missing-key and Gemini
+generation error responses, and vector-database failure handling. It does not test the live
+Render deployment; after deploying, run the Render health/OpenAPI and CORS smoke tests above,
+then repeat the PDF/chat flow using the public service URL. Free Render storage is ephemeral,
+so use a fresh demo upload after a restart or redeploy.
+
 ### Workflow pipeline execution
 
 The backend validates and executes these workflow node types: Document Loader, Text Splitter,
