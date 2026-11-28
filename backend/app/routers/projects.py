@@ -7,7 +7,7 @@ from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.orm import Session
 
 from app.database import get_db
-from app.models import Document, Pipeline, Project
+from app.models import Document, Pipeline, Project, SHARED_DEMO_PROJECT_ID
 from app.schemas.projects import ProjectCreate, ProjectResponse, ProjectUpdate
 
 logger = logging.getLogger(__name__)
@@ -85,6 +85,11 @@ def delete_project(project_id: str, db: Session = Depends(get_db)) -> Response:
     project = db.get(Project, project_id)
     if project is None:
         raise HTTPException(status_code=404, detail="Project was not found.")
+    if project_id == SHARED_DEMO_PROJECT_ID:
+        raise HTTPException(
+            status_code=409,
+            detail="The shared demo project cannot be deleted.",
+        )
 
     document_count = db.scalar(
         select(func.count()).select_from(Document).where(

@@ -2,7 +2,7 @@ import tempfile
 import unittest
 from pathlib import Path
 
-from sqlalchemy import inspect
+from sqlalchemy import inspect, select
 from sqlalchemy.engine import URL
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
@@ -70,6 +70,17 @@ class DatabaseTests(unittest.TestCase):
             self.assertEqual(stored_document.project_id, project.id)
             self.assertEqual(stored_document.chunk_count, 0)
             self.assertEqual(stored_execution.trace[0]["nodeId"], "answer")
+
+    def test_initialization_creates_shared_demo_project_idempotently(self) -> None:
+        from app.models import SHARED_DEMO_PROJECT_ID
+
+        init_db(self.engine)
+        with Session(self.engine) as session:
+            project = session.scalar(
+                select(Project).where(Project.id == SHARED_DEMO_PROJECT_ID)
+            )
+            self.assertIsNotNone(project)
+            self.assertEqual(project.name, "RagKit Shared Demo")
 
     def test_migrates_existing_document_and_pipeline_tables(self) -> None:
         legacy_url = URL.create(

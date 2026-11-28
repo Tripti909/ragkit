@@ -1,0 +1,118 @@
+.demo-access-page {
+  display: grid;
+  min-height: 100vh;
+  padding: 24px;
+  color: #edf2ee;
+  background:
+    radial-gradient(ellipse at 50% 35%, rgba(68, 109, 82, 0.18), transparent 58%),
+    #0c0f0e;
+  place-items: center;
+}
+
+.demo-access-card {
+  width: min(100%, 410px);
+  padding: 36px;
+  background: #111513;
+  border: 1px solid #2a332e;
+  border-radius: 16px;
+  box-shadow: 0 24px 80px rgba(0, 0, 0, 0.25);
+}
+
+.demo-access-mark {
+  display: grid;
+  width: 42px;
+  height: 42px;
+  margin-bottom: 28px;
+  color: #a5e0c3;
+  font-size: 20px;
+  font-weight: 700;
+  background: #19241d;
+  border: 1px solid #35443a;
+  border-radius: 11px;
+  place-items: center;
+}
+
+.demo-access-eyebrow {
+  margin: 0 0 10px;
+  color: #a5e0c3;
+  font-size: 11px;
+  font-weight: 700;
+  letter-spacing: 1.2px;
+}
+
+.demo-access-card h1 {
+  margin: 0;
+  font-size: 27px;
+  letter-spacing: -0.8px;
+}
+
+.demo-access-description {
+  margin: 12px 0 26px;
+  color: #a0aca4;
+  font-size: 14px;
+  line-height: 1.6;
+}
+
+.demo-access-form {
+  display: grid;
+  gap: 10px;
+}
+
+.demo-access-form label {
+  color: #c9d2cc;
+  font-size: 13px;
+  font-weight: 600;
+}
+
+.demo-access-form input {
+  width: 100%;
+  padding: 11px 12px;
+  color: #edf2ee;
+  background: #0c0f0e;
+  border: 1px solid #354039;
+  border-radius: 7px;
+  font: inherit;
+}
+
+.demo-access-form input:focus-visible {
+  outline: 2px solid #91d9ba;
+  outline-offset: 2px;
+}
+
+.demo-access-form button {
+  min-height: 42px;
+  margin-top: 6px;
+  color: #14221a;
+  font: inherit;
+  font-size: 13px;
+  font-weight: 700;
+  background: #a5e0c3;
+  border: 0;
+  border-radius: 7px;
+  cursor: pointer;
+}
+
+.demo-access-form button:disabled {
+  cursor: not-allowed;
+  opacity: 0.55;
+}
+
+.demo-access-error {
+  margin: 0;
+  color: #ffaaa3;
+  font-size: 13px;
+  line-height: 1.5;
+}
+
+.demo-access-note {
+  margin: 20px 0 0;
+  color: #829087;
+  font-size: 11px;
+  line-height: 1.5;
+}
+
+@media (max-width: 480px) {
+  .demo-access-card {
+    padding: 26px;
+  }
+}

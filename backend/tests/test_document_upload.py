@@ -12,7 +12,7 @@ from sqlalchemy.orm import Session
 
 from app.database import create_database_engine, init_db
 from app.integrations import create_chroma_client, create_chroma_collection
-from app.models import Document, Project
+from app.models import Document, Project, SHARED_DEMO_PROJECT_ID
 from app.routers.documents import (
     delete_document,
     list_documents,
@@ -146,6 +146,7 @@ class DocumentUploadTests(unittest.TestCase):
 
         self.assertEqual(response.filename, "manual.pdf")
         self.assertEqual(response.status, "indexed")
+        self.assertEqual(response.project_id, SHARED_DEMO_PROJECT_ID)
         self.assertEqual(response.page_count, 1)
         self.assertEqual(response.chunk_count, 1)
         self.assertEqual(response.metadata["chunk_count"], 1)

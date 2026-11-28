@@ -14,7 +14,7 @@ from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.orm import Session
 
 from app.database import SessionLocal, get_db
-from app.models import Execution, Pipeline, Project
+from app.models import Execution, Pipeline, Project, SHARED_DEMO_PROJECT_ID
 from app.schemas.execution import (
     ExecutionResponse,
     PipelineNodeTrace,
@@ -54,6 +54,8 @@ def save_pipeline(
     pipeline = db.get(Pipeline, definition.id)
     if pipeline is not None and "project_id" not in definition.model_fields_set:
         definition.project_id = pipeline.project_id
+    elif pipeline is None and definition.project_id is None:
+        definition.project_id = SHARED_DEMO_PROJECT_ID
     if (
         definition.project_id is not None
         and db.get(Project, definition.project_id) is None

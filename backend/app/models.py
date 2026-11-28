@@ -13,6 +13,8 @@ from sqlalchemy import (
 )
 from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column
 
+SHARED_DEMO_PROJECT_ID = "00000000-0000-4000-8000-000000000001"
+
 
 def utc_now() -> datetime:
     return datetime.now(timezone.utc)

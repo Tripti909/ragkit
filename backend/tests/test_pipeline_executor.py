@@ -9,7 +9,13 @@ from sqlalchemy.engine import URL
 from sqlalchemy.orm import Session
 
 from app.database import create_database_engine, init_db
-from app.models import Document, Execution, Pipeline, Project
+from app.models import (
+    Document,
+    Execution,
+    Pipeline,
+    Project,
+    SHARED_DEMO_PROJECT_ID,
+)
 from app.routers.pipelines import (
     delete_pipeline,
     get_execution,
@@ -141,6 +147,15 @@ class PipelineExecutorTests(unittest.TestCase):
         self.assertEqual(response.status_code, 204)
         self.assertIsNone(self.db.get(Pipeline, pipeline.id))
         self.assertIsNone(self.db.get(Execution, execution_id))
+
+    def test_new_pipeline_without_project_uses_shared_demo_project(self) -> None:
+        pipeline = _full_pipeline()
+
+        response = save_pipeline(pipeline, self.db)
+
+        stored_pipeline = self.db.get(Pipeline, pipeline.id)
+        self.assertEqual(response.project_id, SHARED_DEMO_PROJECT_ID)
+        self.assertEqual(stored_pipeline.project_id, SHARED_DEMO_PROJECT_ID)
 
     def test_runs_eight_node_pipeline_and_persists_trace_and_outputs(self) -> None:
         self.db.add(

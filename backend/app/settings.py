@@ -16,6 +16,9 @@ class Settings(BaseSettings):
     chroma_persist_directory: Path = Path("data/chroma")
     chroma_collection_name: str = "ragkit_documents"
     gemini_api_key: SecretStr | None = None
+    demo_access_password: SecretStr | None = None
+    demo_token_secret: SecretStr | None = None
+    demo_token_ttl_seconds: int = Field(default=14_400, ge=300, le=86_400)
     gemini_model: str = "gemini-2.5-flash"
     gemini_embedding_model: str = "gemini-embedding-001"
     upload_directory: Path = Path("data/uploads")
@@ -36,6 +39,20 @@ class Settings(BaseSettings):
     def validate_chunking_settings(self) -> "Settings":
         if self.chunk_overlap_chars >= self.chunk_size_chars:
             raise ValueError("chunk_overlap_chars must be less than chunk_size_chars")
+        if (self.demo_access_password is None) != (self.demo_token_secret is None):
+            raise ValueError(
+                "demo_access_password and demo_token_secret must be configured together"
+            )
+        if (
+            self.demo_access_password is not None
+            and len(self.demo_access_password.get_secret_value()) < 16
+        ):
+            raise ValueError("demo_access_password must contain at least 16 characters")
+        if (
+            self.demo_token_secret is not None
+            and len(self.demo_token_secret.get_secret_value()) < 32
+        ):
+            raise ValueError("demo_token_secret must contain at least 32 characters")
         return self
 
 

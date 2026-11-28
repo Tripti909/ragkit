@@ -8,7 +8,7 @@ from sqlalchemy.engine import URL
 from sqlalchemy.orm import Session
 
 from app.database import create_database_engine, init_db
-from app.models import Document, Pipeline, Project
+from app.models import Document, Pipeline, Project, SHARED_DEMO_PROJECT_ID
 from app.routers.projects import (
     create_project,
     delete_project,
@@ -73,7 +73,9 @@ class ProjectRouteTests(unittest.TestCase):
         self.assertEqual(updated.document_count, 1)
         self.assertEqual(updated.pipeline_count, 1)
         self.assertEqual(get_project(project.id, self.db).id, project.id)
-        self.assertEqual([item.id for item in list_projects(self.db)], [project.id])
+        project_ids = {item.id for item in list_projects(self.db)}
+        self.assertIn(project.id, project_ids)
+        self.assertIn(SHARED_DEMO_PROJECT_ID, project_ids)
 
     def test_project_delete_conflict_then_succeeds_after_resources_removed(self) -> None:
         project = Project(name="Hackathon")
@@ -106,6 +108,14 @@ class ProjectRouteTests(unittest.TestCase):
     def test_update_requires_at_least_one_field(self) -> None:
         with self.assertRaises(ValidationError):
             ProjectUpdate()
+
+    def test_seeded_shared_demo_project_cannot_be_deleted(self) -> None:
+        response = get_project(SHARED_DEMO_PROJECT_ID, self.db)
+
+        self.assertEqual(response.name, "RagKit Shared Demo")
+        with self.assertRaises(HTTPException) as raised:
+            delete_project(SHARED_DEMO_PROJECT_ID, self.db)
+        self.assertEqual(raised.exception.status_code, 409)
 
 
 if __name__ == "__main__":

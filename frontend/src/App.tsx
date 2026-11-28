@@ -75,6 +75,7 @@ import {
 } from 'lucide-react'
 import '@xyflow/react/dist/style.css'
 import './App.css'
+import { ApiError, apiRequest, demoAccessEnabled } from './lib/api'
 
 type Theme = 'dark' | 'light'
 type Page = 'overview' | 'projects' | 'knowledge' | 'workflows' | 'playground'
@@ -87,6 +88,14 @@ type WorkspaceProject = {
   runsThisWeek: number
   updatedLabel: string
   status: ProjectStatus
+}
+type ApiProject = {
+  id: string
+  name: string
+  description: string | null
+  documentCount: number
+  pipelineCount: number
+  updatedAt: string
 }
 type ProjectDialogState =
   | { kind: 'create' }
@@ -698,12 +707,47 @@ function readSavedTheme(): Theme {
   return window.localStorage.getItem('ragkit-theme') === 'light' ? 'light' : 'dark'
 }
 
+function getErrorMessage(error: unknown): string {
+  if (error instanceof ApiError) {
+    return error.message
+  }
+  return error instanceof Error ? error.message : 'An unexpected error occurred.'
+}
+
+function formatUpdatedLabel(updatedAt: string): string {
+  const updatedTime = Date.parse(updatedAt)
+  if (Number.isNaN(updatedTime)) return 'recently'
+  const minutes = Math.max(0, Math.floor((Date.now() - updatedTime) / 60_000))
+  if (minutes < 1) return 'just now'
+  if (minutes < 60) return `${minutes}m ago`
+  const hours = Math.floor(minutes / 60)
+  if (hours < 24) return `${hours}h ago`
+  const days = Math.floor(hours / 24)
+  return `${days}d ago`
+}
+
+function mapApiProject(project: ApiProject): WorkspaceProject {
+  return {
+    id: project.id,
+    name: project.name,
+    description: project.description ?? 'Shared team project.',
+    documentCount: project.documentCount,
+    runsThisWeek: 0,
+    updatedLabel: formatUpdatedLabel(project.updatedAt),
+    status: project.documentCount > 0 ? 'ready' : 'draft',
+  }
+}
+
 function App() {
   const [theme, setTheme] = useState<Theme>(readSavedTheme)
   const [page, setPage] = useState<Page>('overview')
-  const [restoredProjects] = useState(readWorkspaceProjects)
+  const [restoredProjects] = useState(() => demoAccessEnabled
+    ? { projects: [] as WorkspaceProject[], notice: 'Loading shared projects...' }
+    : readWorkspaceProjects())
   const [projects, setProjects] = useState(restoredProjects.projects)
   const [projectNotice, setProjectNotice] = useState(restoredProjects.notice)
+  const [projectsLoading, setProjectsLoading] = useState(demoAccessEnabled)
+  const [projectLoadFailed, setProjectLoadFailed] = useState(false)
   const [projectDialog, setProjectDialog] = useState<ProjectDialogState>(null)
   const [restoredWorkflow] = useState(readWorkflowDraft)
   const [nodes, setNodes, onNodesChange] = useNodesState<WorkflowNode>(restoredWorkflow.nodes)
@@ -712,6 +756,30 @@ function App() {
   const [workflowDirty, setWorkflowDirty] = useState(false)
   const [workflowHasSaved, setWorkflowHasSaved] = useState(restoredWorkflow.saved)
   const [workflowNotice, setWorkflowNotice] = useState(restoredWorkflow.notice)
+
+  useEffect(() => {
+    if (!demoAccessEnabled) return
+    let active = true
+    apiRequest<ApiProject[]>('api/projects')
+      .then((serverProjects) => {
+        if (!active) return
+        setProjects(serverProjects.map(mapApiProject))
+        setProjectNotice('')
+        setProjectLoadFailed(false)
+      })
+      .catch((error: unknown) => {
+        if (active) {
+          setProjectNotice(`Could not load shared projects: ${getErrorMessage(error)}`)
+          setProjectLoadFailed(true)
+        }
+      })
+      .finally(() => {
+        if (active) setProjectsLoading(false)
+      })
+    return () => {
+      active = false
+    }
+  }, [])
 
   function persistProjects(nextProjects: WorkspaceProject[], action: string) {
     setProjects(nextProjects)
@@ -724,7 +792,22 @@ function App() {
     }
   }
 
-  function createProject(name: string) {
+  async function createProject(name: string) {
+    if (demoAccessEnabled) {
+      try {
+        const created = await apiRequest<ApiProject>('api/projects', {
+          method: 'POST',
+          body: { name },
+        })
+        setProjects((current) => [mapApiProject(created), ...current])
+        setProjectNotice(`Created "${name}" on the shared server.`)
+        setProjectLoadFailed(false)
+        setProjectDialog(null)
+      } catch (error) {
+        setProjectNotice(`Could not create project: ${getErrorMessage(error)}`)
+      }
+      return
+    }
     const project: WorkspaceProject = {
       id: `project-${Date.now()}`,
       name,
@@ -738,7 +821,23 @@ function App() {
     setProjectDialog(null)
   }
 
-  function renameProject(projectId: string, name: string) {
+  async function renameProject(projectId: string, name: string) {
+    if (demoAccessEnabled) {
+      try {
+        const updated = await apiRequest<ApiProject>(`api/projects/${encodeURIComponent(projectId)}`, {
+          method: 'PATCH',
+          body: { name },
+        })
+        setProjects((current) => current.map((project) =>
+          project.id === projectId ? mapApiProject(updated) : project,
+        ))
+        setProjectNotice(`Renamed project to "${name}" on the shared server.`)
+        setProjectDialog(null)
+      } catch (error) {
+        setProjectNotice(`Could not rename project: ${getErrorMessage(error)}`)
+      }
+      return
+    }
     persistProjects(
       projects.map((project) =>
         project.id === projectId
@@ -750,7 +849,21 @@ function App() {
     setProjectDialog(null)
   }
 
-  function duplicateProject(project: WorkspaceProject) {
+  async function duplicateProject(project: WorkspaceProject) {
+    if (demoAccessEnabled) {
+      const name = `Copy of ${project.name}`
+      try {
+        const duplicate = await apiRequest<ApiProject>('api/projects', {
+          method: 'POST',
+          body: { name, description: project.description },
+        })
+        setProjects((current) => [mapApiProject(duplicate), ...current])
+        setProjectNotice(`Created "${name}" on the shared server. Documents and workflows were not copied.`)
+      } catch (error) {
+        setProjectNotice(`Could not duplicate project: ${getErrorMessage(error)}`)
+      }
+      return
+    }
     const duplicate: WorkspaceProject = {
       ...project,
       id: `project-${Date.now()}`,
@@ -762,9 +875,22 @@ function App() {
     persistProjects([duplicate, ...projects], `Duplicated "${project.name}".`)
   }
 
-  function deleteProject(projectId: string) {
+  async function deleteProject(projectId: string) {
     const project = projects.find((item) => item.id === projectId)
     if (!project) return
+    if (demoAccessEnabled) {
+      try {
+        await apiRequest<void>(`api/projects/${encodeURIComponent(projectId)}`, {
+          method: 'DELETE',
+        })
+        setProjects((current) => current.filter((item) => item.id !== projectId))
+        setProjectNotice(`Deleted "${project.name}" from the shared server.`)
+        setProjectDialog(null)
+      } catch (error) {
+        setProjectNotice(`Could not delete project: ${getErrorMessage(error)}`)
+      }
+      return
+    }
     persistProjects(
       projects.filter((item) => item.id !== projectId),
       `Deleted "${project.name}".`,
@@ -984,6 +1110,7 @@ function App() {
             projects={projects}
             runs={sampleDashboardRuns}
             notice={projectNotice}
+            serverBacked={demoAccessEnabled}
             onCreateProject={() => setProjectDialog({ kind: 'create' })}
             onManageProjects={() => setPage('projects')}
             onOpenProject={openProjectInBuilder}
@@ -993,6 +1120,9 @@ function App() {
           <ProjectsPage
             projects={projects}
             notice={projectNotice}
+            loading={projectsLoading}
+            loadFailed={projectLoadFailed}
+            serverBacked={demoAccessEnabled}
             onCreate={() => setProjectDialog({ kind: 'create' })}
             onRename={(project) => setProjectDialog({ kind: 'rename', project })}
             onDuplicate={duplicateProject}
@@ -1034,6 +1164,7 @@ function App() {
           onSave={createProject}
           onRename={renameProject}
           onDelete={deleteProject}
+          serverBacked={demoAccessEnabled}
         />
       </main>
     </div>
@@ -1044,6 +1175,7 @@ function Dashboard({
   projects,
   runs,
   notice,
+  serverBacked,
   onCreateProject,
   onManageProjects,
   onOpenProject,
@@ -1052,6 +1184,7 @@ function Dashboard({
   projects: WorkspaceProject[]
   runs: SampleDashboardRun[]
   notice: string
+  serverBacked: boolean
   onCreateProject: () => void
   onManageProjects: () => void
   onOpenProject: (project: WorkspaceProject) => void
@@ -1121,7 +1254,7 @@ function Dashboard({
           icon={<FolderOpen size={17} />}
           label="Projects"
           value={String(projects.length)}
-          detail="Local project records"
+          detail={serverBacked ? 'Shared server projects' : 'Browser-local projects'}
           accent="violet"
         />
         <StatCard
@@ -1145,7 +1278,7 @@ function Dashboard({
           <div className="recent-heading">
             <div>
               <h2>Recent projects</h2>
-              <p>Your latest local project activity.</p>
+              <p>{serverBacked ? 'Your latest shared project activity.' : 'Your latest local project activity.'}</p>
             </div>
             <button className="text-button" type="button" onClick={onManageProjects}>
               View all <ArrowRight size={14} />
@@ -1213,7 +1346,10 @@ function Dashboard({
       </div>
 
       <footer className="dashboard-footer">
-        <span><span className="status-dot" /> Project data is stored in this browser only.</span>
+        <span>
+          <span className="status-dot" />
+          {serverBacked ? 'Project metadata is shared on the server.' : 'Project data is stored in this browser only.'}
+        </span>
         <span>ragKit workspace</span>
       </footer>
     </div>
@@ -1247,6 +1383,9 @@ function StatCard({
 function ProjectsPage({
   projects,
   notice,
+  loading,
+  loadFailed,
+  serverBacked,
   onCreate,
   onRename,
   onDuplicate,
@@ -1255,6 +1394,9 @@ function ProjectsPage({
 }: {
   projects: WorkspaceProject[]
   notice: string
+  loading: boolean
+  loadFailed: boolean
+  serverBacked: boolean
   onCreate: () => void
   onRename: (project: WorkspaceProject) => void
   onDuplicate: (project: WorkspaceProject) => void
@@ -1277,15 +1419,21 @@ function ProjectsPage({
 
       <div className="preview-notice" role="note">
         <AlertCircle size={16} />
-        <span>
-          Project actions are saved in this browser only. Backend project APIs are not connected;
-          opening a project uses the shared example workflow canvas.
+        <span>{serverBacked
+          ? 'Project details are shared with the team. Opening a project still uses the example workflow canvas; project-specific documents and runs are not connected.'
+          : 'Project actions are saved in this browser only. Backend project APIs are not connected; opening a project uses the shared example workflow canvas.'}
         </span>
       </div>
 
       {notice && <div className="project-notice" role="status">{notice}</div>}
 
-      {projects.length > 0 ? (
+      {loading ? (
+        <div className="project-empty-state" role="status">Loading shared projects...</div>
+      ) : loadFailed ? (
+        <div className="project-empty-state" role="alert">
+          Shared projects could not be loaded. Check the message above and refresh after resolving the issue.
+        </div>
+      ) : projects.length > 0 ? (
         <section className="projects-grid" aria-label="Projects">
           {projects.map((project) => (
             <article className="project-card" key={project.id}>
@@ -1361,12 +1509,14 @@ function ProjectDialog({
   onSave,
   onRename,
   onDelete,
+  serverBacked,
 }: {
   dialog: ProjectDialogState
   onClose: () => void
   onSave: (name: string) => void
   onRename: (projectId: string, name: string) => void
   onDelete: (projectId: string) => void
+  serverBacked: boolean
 }) {
   const [name, setName] = useState(() =>
     dialog?.kind === 'rename' ? dialog.project.name : '',
@@ -1414,9 +1564,9 @@ function ProjectDialog({
         </div>
         {isDelete ? (
           <>
-            <p>
-              Delete <strong>{activeDialog.kind === 'delete' ? activeDialog.project.name : ''}</strong> from this browser's project list?
-              This does not delete any server data.
+            <p>{serverBacked
+              ? <>Delete <strong>{activeDialog.kind === 'delete' ? activeDialog.project.name : ''}</strong> from the shared server? Projects with documents or pipelines, and the shared demo project, cannot be deleted.</>
+              : <>Delete <strong>{activeDialog.kind === 'delete' ? activeDialog.project.name : ''}</strong> from this browser's project list? This does not delete any server data.</>}
             </p>
             <div className="project-dialog-actions">
               <button className="button button-secondary" onClick={onClose} type="button">Cancel</button>
@@ -1445,7 +1595,9 @@ function ProjectDialog({
                 value={name}
               />
             </label>
-            <p className="project-dialog-note">This project will be saved locally in this browser.</p>
+            <p className="project-dialog-note">
+              {serverBacked ? 'This project will be shared with the team.' : 'This project will be saved locally in this browser.'}
+            </p>
             <div className="project-dialog-actions">
               <button className="button button-secondary" onClick={onClose} type="button">Cancel</button>
               <button className="button button-primary" disabled={!name.trim()} type="submit">

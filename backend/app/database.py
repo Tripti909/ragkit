@@ -6,7 +6,7 @@ from sqlalchemy import create_engine, event, inspect
 from sqlalchemy.engine import Engine, make_url
 from sqlalchemy.orm import Session, sessionmaker
 
-from app.models import Base
+from app.models import Base, Project, SHARED_DEMO_PROJECT_ID
 from app.settings import get_settings
 
 
@@ -43,6 +43,7 @@ def init_db(database_engine: Engine = engine) -> None:
         Path(database_path).expanduser().parent.mkdir(parents=True, exist_ok=True)
     Base.metadata.create_all(bind=database_engine)
     _add_project_columns_for_existing_databases(database_engine)
+    _ensure_shared_demo_project(database_engine)
 
 
 def _add_project_columns_for_existing_databases(database_engine: Engine) -> None:
@@ -59,6 +60,20 @@ def _add_project_columns_for_existing_databases(database_engine: Engine) -> None
                     f"ALTER TABLE {table_name} "
                     "ADD COLUMN project_id VARCHAR(36) REFERENCES projects(id)"
                 )
+
+
+def _ensure_shared_demo_project(database_engine: Engine) -> None:
+    session_factory = sessionmaker(bind=database_engine, expire_on_commit=False)
+    with session_factory() as session:
+        if session.get(Project, SHARED_DEMO_PROJECT_ID) is None:
+            session.add(
+                Project(
+                    id=SHARED_DEMO_PROJECT_ID,
+                    name="RagKit Shared Demo",
+                    description="Shared server-side project for the RagKit demo.",
+                )
+            )
+            session.commit()
 
 
 def get_db() -> Generator[Session, None, None]:

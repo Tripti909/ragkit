@@ -24,7 +24,12 @@ from app.integrations import (
     create_chroma_collection,
     create_gemini_client,
 )
-from app.models import Document, Project, utc_now
+from app.models import (
+    Document,
+    Project,
+    SHARED_DEMO_PROJECT_ID,
+    utc_now,
+)
 from app.schemas.rag import DocumentResponse
 from app.services.gemini import GeminiServiceError, embed_texts
 from app.services.pdf_processing import PdfProcessingError, chunk_pages, extract_pdf_pages
@@ -42,6 +47,8 @@ def upload_document(
 ) -> DocumentResponse:
     settings = get_settings()
     filename = _safe_filename(file.filename)
+    if project_id is None:
+        project_id = SHARED_DEMO_PROJECT_ID
     if project_id is not None and db.get(Project, project_id) is None:
         raise HTTPException(status_code=404, detail="Project was not found.")
     if not filename.lower().endswith(".pdf"):

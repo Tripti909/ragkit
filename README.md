@@ -22,10 +22,19 @@ cd backend
 Copy-Item .env.example .env
 ```
 
-Then set `GEMINI_API_KEY` in `backend/.env`. Gemini uses `gemini-2.5-flash` and
-`gemini-embedding-001` by default; these model names and the ChromaDB storage path can be
-changed through environment settings. The key stays in the ignored `.env` file and should
-never be committed. The API can start without a Gemini key, but Gemini requests require one.
+Then set `GEMINI_API_KEY`, `RAGKIT_DEMO_PASSWORD`, and `RAGKIT_DEMO_TOKEN_SECRET` in
+`backend/.env`. Keep all three private and never commit `.env`. Generate a random token
+secret locally with:
+
+```powershell
+python -c "import secrets; print(secrets.token_urlsafe(32))"
+```
+
+Use a private passphrase of at least 16 characters and a different token secret of at least
+32 characters. Gemini uses `gemini-2.5-flash` and `gemini-embedding-001` by default; these
+model names and the ChromaDB storage path can be changed through environment settings.
+The API starts without Gemini credentials, but Gemini requests require a key. The demo API
+fails closed: all `/api/*` endpoints except login require a valid short-lived bearer token.
 
 ### PDF upload and chat
 
@@ -37,6 +46,7 @@ configurable in `backend/.env.example`.
 - `POST /api/documents` — upload one PDF as multipart form data in the `file` field.
 - `POST /api/documents` accepts optional multipart `projectId`; `GET /api/documents`
   returns metadata, timestamps, page/chunk counts, and optionally filters on `?projectId=...`.
+  Without `projectId`, uploads are associated with the shared demo project.
 - `POST /api/documents/{documentId}/reindex` — re-extract the original PDF, regenerate
   embeddings, and replace stale vectors.
 - `DELETE /api/documents/{documentId}` — remove document metadata, vectors, and the stored PDF.
@@ -44,6 +54,8 @@ configurable in `backend/.env.example`.
 - `POST /api/chat` — send `{"query":"your question"}` and receive an answer, source citations,
   ranked retrieved chunks, the constructed prompt, stage timings, and grounding-check results.
   The optional `topK` field overrides the configured retrieval count.
+- `POST /api/auth/token` — exchange the team passphrase for a short-lived bearer token.
+  Supply it as `Authorization: Bearer <token>` on every other `/api/*` request.
 
 When retrieved evidence is missing, below the similarity threshold, or Gemini cannot
 produce citations that match the retrieved sources, chat returns a grounded-false fallback
@@ -51,44 +63,22 @@ instead of an unsupported answer. Grounding checks report evidence threshold, Ge
 support flag, and citation validity; these are basic checks, not independent factual
 verification.
 
-### Render demo deployment
+### Shared demo access and deployment
 
-The root `render.yaml` defines a free Render web service for the API. In Render, create a
-Blueprint from this repository and provide these prompted environment variables:
+The backend creates a persistent `RagKit Shared Demo` project at startup. Project and
+document APIs are protected; new uploads without `projectId` belong to this shared project.
+The frontend requests the team passphrase at runtime and keeps its short-lived bearer token
+in memory only. Do not put the passphrase or token secret in Vite environment variables or
+the frontend bundle.
 
-- `GEMINI_API_KEY` — your Gemini key. Enter it in Render's environment-variable prompt;
-  never add it to `render.yaml` or Git.
-- `CORS_ORIGINS` — a JSON array containing the exact deployed frontend origin, for example
-  `["https://your-ragkit-ui.example"]`. Use `[]` until a frontend origin is available.
-
-The service exposes `/health`, `/docs`, and `/openapi.json`. After deployment, set the
-service URL and frontend URL in PowerShell, then smoke-test health, project CRUD, and CORS:
-
-```powershell
-$apiUrl = "https://YOUR-SERVICE.onrender.com"
-$frontendOrigin = "https://YOUR-FRONTEND.example"
-Invoke-RestMethod "$apiUrl/health"
-Invoke-RestMethod "$apiUrl/openapi.json" | Out-Null
-$project = Invoke-RestMethod -Method Post `
-  -Uri "$apiUrl/api/projects" `
-  -ContentType "application/json" `
-  -Body '{"name":"Deployment smoke test"}'
-Invoke-RestMethod -Method Delete -Uri "$apiUrl/api/projects/$($project.id)"
-Invoke-WebRequest -Method Options `
-  -Uri "$apiUrl/api/projects" `
-  -Headers @{
-    Origin = $frontendOrigin
-    "Access-Control-Request-Method" = "POST"
-  } | Select-Object -ExpandProperty Headers
-```
-
-**Storage limitation:** the free Render service has an ephemeral filesystem and spins down
-when idle. SQLite data, Chroma vectors, and uploaded PDFs can be lost on spin-down, restart,
-or redeploy. This setup is for a temporary demo, not durable project data. Render Free does
-not support persistent disks; durable local-file storage requires a paid service with a
-persistent disk, or a separately designed external database/vector/file-storage setup.
-The API uses disk-backed SQLite and Chroma locally, but do not treat the free deployment as
-persistent.
+The frontend is a Render Static Site (`frontend/render.yaml`). The backend is prepared for
+an Azure Ubuntu VM with a separate managed data disk and Caddy HTTPS reverse proxy. Follow
+the step-by-step guide in [deployment/azure/README.md](deployment/azure/README.md). The
+Azure setup is not deployed automatically; review credit eligibility and resource costs
+before creating any cloud resources. Set Render's `VITE_API_BASE_URL` to the Azure API
+HTTPS hostname and configure the backend's `CORS_ORIGINS` to the exact Render site origin.
+The VM keeps SQLite, Chroma vectors, and PDFs on its managed data disk. Keep one API instance
+because the current storage stack is not configured for multi-instance writes.
 
 ### Projects and knowledge-base lifecycle
 
@@ -105,18 +95,32 @@ Set `projectId` when saving a pipeline to associate it with a project. Document 
 responses include their project association. Gemini credentials remain server-side in the
 ignored `backend/.env`; API responses never include the key.
 
+Authenticate to the API first. The login request is the only unauthenticated API endpoint:
+
+```powershell
+$apiUrl = "http://127.0.0.1:8000"
+$passphrase = Read-Host "Demo passphrase"
+$login = Invoke-RestMethod -Method Post `
+  -Uri "$apiUrl/api/auth/token" `
+  -ContentType "application/json" `
+  -Body (@{ passphrase = $passphrase } | ConvertTo-Json)
+$headers = @{ Authorization = "Bearer $($login.accessToken)" }
+```
+
 Example PowerShell upload from the repository root:
 
 ```powershell
-curl.exe -F "file=@C:\path\to\guide.pdf" http://127.0.0.1:8000/api/documents
+curl.exe -H "Authorization: Bearer $($login.accessToken)" `
+  -F "file=@C:\path\to\guide.pdf" "$apiUrl/api/documents"
 ```
 
 Example PowerShell chat request:
 
 ```powershell
 Invoke-RestMethod -Method Post `
-  -Uri http://127.0.0.1:8000/api/chat `
+  -Uri "$apiUrl/api/chat" `
   -ContentType "application/json" `
+  -Headers $headers `
   -Body '{"query":"What does the guide say?"}'
 ```
 
@@ -134,13 +138,22 @@ question supported by its contents:
 
 ```powershell
 $apiUrl = "http://127.0.0.1:8000"
+$passphrase = Read-Host "Demo passphrase"
+$login = Invoke-RestMethod -Method Post `
+  -Uri "$apiUrl/api/auth/token" `
+  -ContentType "application/json" `
+  -Body (@{ passphrase = $passphrase } | ConvertTo-Json)
+$headers = @{ Authorization = "Bearer $($login.accessToken)" }
 Invoke-RestMethod "$apiUrl/health"
-$document = curl.exe -sS -F "file=@C:\path\to\guide.pdf" "$apiUrl/api/documents" |
+$document = curl.exe -sS `
+  -H "Authorization: Bearer $($login.accessToken)" `
+  -F "file=@C:\path\to\guide.pdf" "$apiUrl/api/documents" |
   ConvertFrom-Json
 $document | Select-Object id, filename, status, pageCount, chunkCount
 Invoke-RestMethod -Method Post `
   -Uri "$apiUrl/api/chat" `
   -ContentType "application/json" `
+  -Headers $headers `
   -Body '{"query":"What does the guide say about setup?"}' |
   ConvertTo-Json -Depth 8
 ```
@@ -155,9 +168,9 @@ document.
 The automated suite also checks a PDF indexed into a real temporary Chroma collection,
 successful retrieval/citation, the unsupported-evidence fallback, missing-key and Gemini
 generation error responses, and vector-database failure handling. It does not test the live
-Render deployment; after deploying, run the Render health/OpenAPI and CORS smoke tests above,
-then repeat the PDF/chat flow using the public service URL. Free Render storage is ephemeral,
-so use a fresh demo upload after a restart or redeploy.
+cloud deployment. After Azure deployment, follow the persistence and authenticated endpoint
+checks in [deployment/azure/README.md](deployment/azure/README.md), then repeat the PDF/chat
+flow using the public service URL.
 
 ### Workflow pipeline execution
 
