@@ -1,4 +1,5 @@
 import {
+  useEffect,
   useRef,
   useState,
   type ChangeEvent,
@@ -19,6 +20,7 @@ import {
   EdgeChangeset,
   NodeChangeset,
   useEdgesState,
+  useNodesInitialized,
   useNodesState,
   useReactFlow,
   type Connection,
@@ -31,12 +33,14 @@ import {
 import {
   ArrowDown,
   ArrowRight,
+  Activity,
   AlertCircle,
   BookOpen,
   Bug,
   CheckCircle2,
   ChevronDown,
   CircleHelp,
+  Clock3,
   Command,
   Database,
   FileInput,
@@ -49,6 +53,7 @@ import {
   Moon,
   MoreHorizontal,
   Play,
+  PanelBottom,
   Plus,
   Search,
   Save,
@@ -58,6 +63,7 @@ import {
   Settings,
   Sun,
   Trash2,
+  RotateCcw,
   Upload,
   Workflow,
   X,
@@ -103,9 +109,18 @@ type WorkflowNodeData = {
   label: string
   description: string
   config: Record<string, unknown>
+  run?: SampleNodeRun
 }
 
 type WorkflowNode = Node<WorkflowNodeData, 'pipeline'>
+type NodeRunStatus = 'pending' | 'running' | 'completed' | 'failed'
+type SampleNodeRun = {
+  status: NodeRunStatus
+  duration: string
+  input: string
+  output: string
+  error?: string
+}
 
 type SavedWorkflow = {
   id: string
@@ -490,6 +505,72 @@ function validateWorkflow(nodes: WorkflowNode[], edges: Edge[]): string[] {
   }
 
   return [...new Set(issues)]
+}
+
+const sampleRunDetails: Record<PipelineNodeType, Omit<SampleNodeRun, 'status'>> = {
+  document_loader: {
+    duration: '0.18 s',
+    input: 'Source: Employee handbook.pdf',
+    output: '1 PDF loaded · 12 pages',
+  },
+  text_splitter: {
+    duration: '0.42 s',
+    input: '12 extracted pages',
+    output: '36 text chunks · 1,000 characters each',
+  },
+  embedding_generator: {
+    duration: '1.26 s',
+    input: '36 text chunks',
+    output: '36 vector embeddings generated',
+  },
+  vector_database: {
+    duration: '0.31 s',
+    input: '36 vector embeddings',
+    output: '36 vectors written to ragkit-documents',
+  },
+  semantic_retriever: {
+    duration: '0.09 s',
+    input: 'Question: How many vacation days do full-time employees receive?',
+    output: '5 matching chunks · best similarity 0.94',
+  },
+  prompt_template: {
+    duration: '0.04 s',
+    input: 'Question and 5 retrieved context chunks',
+    output: 'Grounded-answer prompt assembled',
+  },
+  llm: {
+    duration: '2.40 s',
+    input: 'Grounded prompt · model: gemini-2.5-flash',
+    output: 'No answer returned',
+    error: 'Example provider timeout — this failure is simulated for the UI preview.',
+  },
+  chat_output: {
+    duration: '—',
+    input: 'Waiting for an LLM response',
+    output: 'Not reached because the example LLM step failed',
+  },
+}
+
+function getSampleNodeRun(
+  node: WorkflowNode,
+  index: number,
+  step: number,
+  replaying: boolean,
+  failureIndex: number,
+): SampleNodeRun {
+  const status: NodeRunStatus = replaying
+    ? index < step
+      ? 'completed'
+      : index === step
+        ? 'running'
+        : 'pending'
+    : index < failureIndex
+      ? 'completed'
+      : index === failureIndex
+        ? 'failed'
+        : 'pending'
+
+  return { ...sampleRunDetails[node.data.pipelineType], status }
 }
 
 function readSavedTheme(): Theme {
@@ -1289,7 +1370,8 @@ function WorkflowBuilderCanvas({
   onMarkDirty,
   onNotice,
 }: WorkflowBuilderProps) {
-  const { getViewport, screenToFlowPosition } = useReactFlow<WorkflowNode>()
+  const { fitView, getViewport, screenToFlowPosition } = useReactFlow<WorkflowNode>()
+  const nodesInitialized = useNodesInitialized()
   const flowAreaRef = useRef<HTMLDivElement>(null)
   const paletteDrag = useRef<{
     type: PipelineNodeType
@@ -1300,9 +1382,86 @@ function WorkflowBuilderCanvas({
   const [selectedNodeId, setSelectedNodeId] = useState<string | null>(null)
   const [showDebug, setShowDebug] = useState(false)
   const [dragOver, setDragOver] = useState(false)
+  const [viewMode, setViewMode] = useState<'builder' | 'execution'>('builder')
+  const [isLogOpen, setIsLogOpen] = useState(false)
+  const [isReplaying, setIsReplaying] = useState(false)
+  const [traceStep, setTraceStep] = useState(
+    initialNodes.findIndex((node) => node.data.pipelineType === 'llm'),
+  )
+  const failureNodeIndex = Math.max(
+    0,
+    nodes.findIndex((node) => node.data.pipelineType === 'llm'),
+  )
   const activeNode = nodes.find((node) => node.id === selectedNodeId)
   const payload = createPipelinePayload(workflowName, nodes, edges)
   const workflowJSON = JSON.stringify(payload, null, 2)
+  const runtimeNodes = nodes.map((node, index) => ({
+    ...node,
+    data: {
+      ...node.data,
+      run: getSampleNodeRun(node, index, traceStep, isReplaying, failureNodeIndex),
+    },
+  }))
+  const runtimeActiveNode = runtimeNodes.find((node) => node.id === selectedNodeId)
+
+  useEffect(() => {
+    if (!nodesInitialized) return
+    const frame = requestAnimationFrame(() => {
+      void fitView({ padding: 0.2, maxZoom: 1.1, duration: 180 })
+    })
+    return () => cancelAnimationFrame(frame)
+  }, [fitView, nodesInitialized, viewMode])
+
+  useEffect(() => {
+    if (!nodesInitialized || !flowAreaRef.current) return
+    let previousWidth = flowAreaRef.current.clientWidth
+    let previousHeight = flowAreaRef.current.clientHeight
+    let frame = 0
+    const observer = new ResizeObserver(([entry]) => {
+      const { width, height } = entry.contentRect
+      if (Math.abs(width - previousWidth) < 1 && Math.abs(height - previousHeight) < 1) return
+      previousWidth = width
+      previousHeight = height
+      cancelAnimationFrame(frame)
+      frame = requestAnimationFrame(() => {
+        void fitView({ padding: 0.2, maxZoom: 1.1, duration: 180 })
+      })
+    })
+    observer.observe(flowAreaRef.current)
+    return () => {
+      observer.disconnect()
+      cancelAnimationFrame(frame)
+    }
+  }, [fitView, nodesInitialized])
+
+  useEffect(() => {
+    if (!isReplaying) return
+
+    const timer = window.setTimeout(() => {
+      if (traceStep >= failureNodeIndex) {
+        setIsReplaying(false)
+      } else {
+        setTraceStep((currentStep) => currentStep + 1)
+      }
+    }, 650)
+
+    return () => window.clearTimeout(timer)
+  }, [failureNodeIndex, isReplaying, traceStep])
+
+  function showExecutionView() {
+    setViewMode('execution')
+    setTraceStep(failureNodeIndex)
+    setIsReplaying(false)
+    setShowDebug(false)
+    const failedNode = nodes.find((node) => node.data.pipelineType === 'llm')
+    setSelectedNodeId(failedNode?.id ?? null)
+  }
+
+  function replaySampleTrace() {
+    setTraceStep(0)
+    setIsReplaying(true)
+    setSelectedNodeId(nodes[0]?.id ?? null)
+  }
 
   function addNodeAtCenter(type: PipelineNodeType) {
     const bounds = flowAreaRef.current?.getBoundingClientRect()
@@ -1408,52 +1567,109 @@ function WorkflowBuilderCanvas({
           <p>Arrange pipeline steps, configure nodes, and validate your flow.</p>
         </div>
       </section>
+      <div className="workflow-view-switch" role="tablist" aria-label="Workflow view">
+        <button
+          aria-selected={viewMode === 'builder'}
+          className={viewMode === 'builder' ? 'active' : ''}
+          onClick={() => setViewMode('builder')}
+          role="tab"
+          type="button"
+        >
+          <Workflow size={14} />
+          Builder
+        </button>
+        <button
+          aria-selected={viewMode === 'execution'}
+          className={viewMode === 'execution' ? 'active' : ''}
+          onClick={showExecutionView}
+          role="tab"
+          type="button"
+        >
+          <Activity size={14} />
+          Execution view
+        </button>
+      </div>
       <section className="canvas-card">
         <div className="canvas-toolbar">
           <div className="canvas-title">
-            <span className="canvas-title-icon"><Workflow size={15} /></span>
-            <label className="visually-hidden" htmlFor="workflow-name">Workflow name</label>
-            <input
-              id="workflow-name"
-              className="workflow-name-input"
-              onChange={(event) => onWorkflowNameChange(event.currentTarget.value)}
-              value={workflowName}
-            />
-            <span className="draft-badge">{workflowDirty ? 'UNSAVED' : 'DRAFT'}</span>
-          </div>
-          <div className="canvas-actions">
-            <span className="canvas-save-state">
-              <span className={`status-dot ${workflowDirty ? 'status-dot-dirty' : ''}`} />
-              {workflowDirty ? 'Unsaved changes' : workflowHasSaved ? 'Saved locally' : 'Example workflow'}
+            <span className="canvas-title-icon">
+              {viewMode === 'execution' ? <Activity size={15} /> : <Workflow size={15} />}
             </span>
-            <button className="button button-secondary button-small" onClick={onSave} type="button">
-              <Save size={14} />
-              Save
-            </button>
-            <button className="button button-secondary button-small" onClick={handleTest} type="button">
-              <FlaskConical size={14} />
-              Test
-            </button>
-            <button
-              className={`button button-secondary button-small ${showDebug ? 'debug-button-active' : ''}`}
-              aria-pressed={showDebug}
-              onClick={() => setShowDebug((current) => !current)}
-              type="button"
-            >
-              <Bug size={14} />
-              Debug
-            </button>
-            <button
-              className="button button-primary button-small"
-              onClick={() => onNotice('Run is unavailable until the backend executor is connected. No run was started.')}
-              title="Execution is not connected yet. No request will be sent."
-              type="button"
-            >
-              <Play size={14} />
-              Run
-            </button>
+            {viewMode === 'builder' ? (
+              <>
+                <label className="visually-hidden" htmlFor="workflow-name">Workflow name</label>
+                <input
+                  id="workflow-name"
+                  className="workflow-name-input"
+                  onChange={(event) => onWorkflowNameChange(event.currentTarget.value)}
+                  value={workflowName}
+                />
+                <span className="draft-badge">{workflowDirty ? 'UNSAVED' : 'DRAFT'}</span>
+              </>
+            ) : (
+              <>
+                <span>{workflowName}</span>
+                <span className="sample-chip">EXAMPLE TRACE</span>
+              </>
+            )}
           </div>
+          {viewMode === 'builder' ? (
+            <div className="canvas-actions">
+              <span className="canvas-save-state">
+                <span className={`status-dot ${workflowDirty ? 'status-dot-dirty' : ''}`} />
+                {workflowDirty ? 'Unsaved changes' : workflowHasSaved ? 'Saved locally' : 'Example workflow'}
+              </span>
+              <button className="button button-secondary button-small" onClick={onSave} type="button">
+                <Save size={14} />
+                Save
+              </button>
+              <button className="button button-secondary button-small" onClick={handleTest} type="button">
+                <FlaskConical size={14} />
+                Test
+              </button>
+              <button
+                className={`button button-secondary button-small ${showDebug ? 'debug-button-active' : ''}`}
+                aria-pressed={showDebug}
+                onClick={() => setShowDebug((current) => !current)}
+                type="button"
+              >
+                <Bug size={14} />
+                Debug
+              </button>
+              <button
+                className="button button-primary button-small"
+                onClick={() => onNotice('Run is unavailable until the backend executor is connected. No run was started.')}
+                title="Execution is not connected yet. No request will be sent."
+                type="button"
+              >
+                <Play size={14} />
+                Run
+              </button>
+            </div>
+          ) : (
+            <div className="canvas-actions runtime-toolbar-actions">
+              <span className="runtime-run-state">
+                <span className={`run-status-dot ${isReplaying ? 'running' : 'failed'}`} />
+                {isReplaying ? 'Replaying example' : 'Example run failed'}
+              </span>
+              <button
+                className="button button-secondary button-small"
+                disabled={isReplaying}
+                onClick={replaySampleTrace}
+                type="button"
+              >
+                {isReplaying ? <Loader2 className="spinning-icon" size={14} /> : <RotateCcw size={14} />}
+                {isReplaying ? 'Replaying…' : 'Replay example'}
+              </button>
+            </div>
+          )}
         </div>
+        {viewMode === 'execution' && (
+          <div className="runtime-preview-notice">
+            <Activity size={14} />
+            <span>This is a simulated trace for the UI preview. It does not represent a real backend execution.</span>
+          </div>
+        )}
         {workflowNotice && (
           <div
             className={`workflow-feedback ${noticeIsError ? 'workflow-feedback-error' : ''}`}
@@ -1479,71 +1695,80 @@ function WorkflowBuilderCanvas({
           onPointerMove={handlePalettePointerMove}
           onPointerUp={handlePalettePointerUp}
         >
-          <aside className="node-library" aria-label="Node library">
-            <div className="editor-panel-heading">
-              <div>
-                <h2>Node library</h2>
-                <p>Drag a step onto the canvas</p>
+          {viewMode === 'builder' ? (
+            <aside className="node-library" aria-label="Node library">
+              <div className="editor-panel-heading">
+                <div>
+                  <h2>Node library</h2>
+                  <p>Drag a step onto the canvas</p>
+                </div>
+                <span className="node-count">{nodeCatalog.length}</span>
               </div>
-              <span className="node-count">{nodeCatalog.length}</span>
-            </div>
-            <div className="node-library-list">
-              {nodeCategories.map((category) => (
-                <section className="node-category" key={category}>
-                  <h3>{category}</h3>
-                  {nodeCatalog
-                    .filter((definition) => definition.category === category)
-                    .map((definition) => {
-                      const Icon = definition.icon
-                      return (
-                        <button
-                          className="node-library-item"
-                          key={definition.type}
-                          onClick={() => addNodeAtCenter(definition.type)}
-                          onPointerDown={(event) => {
-                            if (event.pointerType !== 'mouse' || event.button !== 0) return
-                            paletteDrag.current = {
-                              type: definition.type,
-                              startX: event.clientX,
-                              startY: event.clientY,
-                              moved: false,
-                            }
-                          }}
-                          title={`${definition.description} Click to add or drag onto the canvas.`}
-                          type="button"
-                        >
-                          <span className="node-library-icon"><Icon size={15} /></span>
-                          <span className="node-library-copy">
-                            <span>{definition.label}</span>
-                            <small>{definition.description}</small>
-                          </span>
-                          <Plus size={13} className="node-library-add" />
-                        </button>
-                      )
-                    })}
-                </section>
-              ))}
-            </div>
-          </aside>
+              <div className="node-library-list">
+                {nodeCategories.map((category) => (
+                  <section className="node-category" key={category}>
+                    <h3>{category}</h3>
+                    {nodeCatalog
+                      .filter((definition) => definition.category === category)
+                      .map((definition) => {
+                        const Icon = definition.icon
+                        return (
+                          <button
+                            className="node-library-item"
+                            key={definition.type}
+                            onClick={() => addNodeAtCenter(definition.type)}
+                            onPointerDown={(event) => {
+                              if (event.pointerType !== 'mouse' || event.button !== 0) return
+                              paletteDrag.current = {
+                                type: definition.type,
+                                startX: event.clientX,
+                                startY: event.clientY,
+                                moved: false,
+                              }
+                            }}
+                            title={`${definition.description} Click to add or drag onto the canvas.`}
+                            type="button"
+                          >
+                            <span className="node-library-icon"><Icon size={15} /></span>
+                            <span className="node-library-copy">
+                              <span>{definition.label}</span>
+                              <small>{definition.description}</small>
+                            </span>
+                            <Plus size={13} className="node-library-add" />
+                          </button>
+                        )
+                      })}
+                  </section>
+                ))}
+              </div>
+            </aside>
+          ) : (
+            <RuntimeSummary
+              nodes={runtimeNodes}
+              isReplaying={isReplaying}
+            />
+          )}
 
           <div
             className={`flow-area ${dragOver ? 'flow-area-drag-over' : ''}`}
             ref={flowAreaRef}
           >
             <ReactFlow
-              nodes={nodes}
+              nodes={viewMode === 'execution' ? runtimeNodes : nodes}
               edges={edges}
               nodeTypes={workflowNodeTypes}
-              onNodesChange={handleNodesChange}
-              onEdgesChange={handleEdgesChange}
-              onConnect={onConnect}
+              onNodesChange={viewMode === 'builder' ? handleNodesChange : undefined}
+              onEdgesChange={viewMode === 'builder' ? handleEdgesChange : undefined}
+              onConnect={viewMode === 'builder' ? onConnect : undefined}
               isValidConnection={(connection) => connection.source !== connection.target}
               onNodeClick={(_, node) => {
                 setSelectedNodeId(node.id)
                 setShowDebug(false)
               }}
               onPaneClick={() => setSelectedNodeId(null)}
-              deleteKeyCode={['Backspace', 'Delete']}
+              deleteKeyCode={viewMode === 'builder' ? ['Backspace', 'Delete'] : null}
+              nodesDraggable={viewMode === 'builder'}
+              nodesConnectable={viewMode === 'builder'}
               minZoom={0.25}
               fitView
               fitViewOptions={{ padding: 0.2 }}
@@ -1557,11 +1782,26 @@ function WorkflowBuilderCanvas({
                 maskColor="var(--flow-minimap-mask)"
               />
             </ReactFlow>
-            <div className="canvas-hint">Drag nodes to arrange · Connect handles · Select a node to configure · Delete removes selection</div>
+            <div className="canvas-hint">
+              {viewMode === 'builder'
+                ? 'Drag nodes to arrange · Connect handles · Select a node to configure · Delete removes selection'
+                : 'Select a node to inspect its example input, output, and execution details'}
+            </div>
           </div>
 
-          <aside className="node-inspector" aria-label={showDebug ? 'Workflow debug view' : 'Node configuration'}>
-            {showDebug ? (
+          <aside
+            className={`node-inspector ${viewMode === 'execution' ? 'runtime-node-inspector' : ''}`}
+            aria-label={viewMode === 'execution' ? 'Node run details' : showDebug ? 'Workflow debug view' : 'Node configuration'}
+          >
+            {viewMode === 'execution' ? (
+              runtimeActiveNode
+                ? <NodeRunDetails node={runtimeActiveNode} />
+                : <div className="inspector-empty">
+                  <span className="inspector-empty-icon"><Activity size={17} /></span>
+                  <h2>Select a run step</h2>
+                  <p>Choose a node in the graph or execution log to inspect its inputs and outputs.</p>
+                </div>
+            ) : showDebug ? (
               <div className="debug-view">
                 <div className="editor-panel-heading">
                   <div>
@@ -1592,6 +1832,14 @@ function WorkflowBuilderCanvas({
             )}
           </aside>
         </div>
+        {viewMode === 'execution' && (
+          <ExecutionLog
+            nodes={runtimeNodes}
+            isOpen={isLogOpen}
+            onToggle={() => setIsLogOpen((current) => !current)}
+            onSelectNode={setSelectedNodeId}
+          />
+        )}
       </section>
     </div>
   )
@@ -1600,21 +1848,194 @@ function WorkflowBuilderCanvas({
 function PipelineCanvasNode({ data, selected }: NodeProps<WorkflowNode>) {
   const definition = getNodeDefinition(data.pipelineType)
   const Icon = definition.icon
+  const run = data.run
 
   return (
-    <div className={`pipeline-node-card ${selected ? 'pipeline-node-selected' : ''}`}>
-      <Handle className="pipeline-node-handle" type="target" position={Position.Left} />
-      <span className="pipeline-node-icon"><Icon size={15} /></span>
-      <span className="pipeline-node-copy">
-        <strong>{data.label}</strong>
-        <small>{definition.category}</small>
-      </span>
-      <Handle className="pipeline-node-handle" type="source" position={Position.Right} />
+    <div className="pipeline-node">
+      <div className={`pipeline-node-card ${selected ? 'pipeline-node-selected' : ''} ${run ? `pipeline-node-${run.status}` : ''}`}>
+        <Handle className="pipeline-node-handle" type="target" position={Position.Left} />
+        <span className="pipeline-node-icon"><Icon size={15} /></span>
+        <span className="pipeline-node-copy">
+          <strong>{data.label}</strong>
+          <small>{definition.category}</small>
+        </span>
+        <Handle className="pipeline-node-handle" type="source" position={Position.Right} />
+      </div>
+      {run && (
+        <div className={`pipeline-node-runtime-meta status-text-${run.status}`}>
+          <span><RunStatusIcon status={run.status} />{run.status}</span>
+          <span><Clock3 size={11} />{run.duration}</span>
+        </div>
+      )}
     </div>
   )
 }
 
 const workflowNodeTypes = { pipeline: PipelineCanvasNode }
+
+function RunStatusIcon({ status }: { status: NodeRunStatus }) {
+  if (status === 'completed') return <CheckCircle2 size={12} />
+  if (status === 'running') return <Loader2 className="spinning-icon" size={12} />
+  if (status === 'failed') return <AlertCircle size={12} />
+  return <Clock3 size={12} />
+}
+
+function RuntimeSummary({
+  nodes,
+  isReplaying,
+}: {
+  nodes: WorkflowNode[]
+  isReplaying: boolean
+}) {
+  const completed = nodes.filter((node) => node.data.run?.status === 'completed').length
+  const failed = nodes.filter((node) => node.data.run?.status === 'failed').length
+  const running = nodes.filter((node) => node.data.run?.status === 'running').length
+  const pending = nodes.filter((node) => node.data.run?.status === 'pending').length
+
+  return (
+    <aside className="node-library runtime-run-summary" aria-label="Execution summary">
+      <div className="editor-panel-heading">
+        <div>
+          <h2>Example run</h2>
+          <p>Simulated execution trace</p>
+        </div>
+        <span className="sample-chip">SAMPLE</span>
+      </div>
+      <div className="runtime-run-card">
+        <span className="runtime-run-card-icon"><AlertCircle size={16} /></span>
+        <div>
+            <strong>
+              {isReplaying
+                ? 'In progress'
+                : `Failed at ${nodes.find((node) => node.data.run?.status === 'failed')?.data.label ?? 'node'}`}
+            </strong>
+          <small>{isReplaying ? 'Replaying sample events' : 'Run · example-024'}</small>
+        </div>
+      </div>
+      <div className="runtime-summary-stats">
+        <div><span className="summary-status completed" />Completed<strong>{completed}</strong></div>
+        <div><span className="summary-status running" />Running<strong>{running}</strong></div>
+        <div><span className="summary-status failed" />Failed<strong>{failed}</strong></div>
+        <div><span className="summary-status pending" />Pending<strong>{pending}</strong></div>
+      </div>
+      <div className="runtime-run-meta">
+        <span><Clock3 size={13} /> Total duration</span>
+        <strong>{isReplaying ? '00:00…' : '4.70 s'}</strong>
+      </div>
+      <p className="runtime-summary-note">All run details shown here are illustrative sample data.</p>
+    </aside>
+  )
+}
+
+function NodeRunDetails({ node }: { node: WorkflowNode }) {
+  const run: SampleNodeRun = node.data.run ?? {
+    ...sampleRunDetails[node.data.pipelineType],
+    status: 'pending',
+  }
+  const definition = getNodeDefinition(node.data.pipelineType)
+  const Icon = definition.icon
+
+  return (
+    <div className="node-run-details">
+      <div className="editor-panel-heading">
+        <div>
+          <h2>Node run details</h2>
+          <p>Selected step · example trace</p>
+        </div>
+      </div>
+      <div className="selected-node-heading">
+        <span className="node-library-icon"><Icon size={16} /></span>
+        <span>
+          <strong>{node.data.label}</strong>
+          <small>{definition.type}</small>
+        </span>
+      </div>
+      <div className={`runtime-detail-status ${run.status}`}>
+        <RunStatusIcon status={run.status} />
+        <span>{run.status}</span>
+        <strong>{run.duration}</strong>
+      </div>
+      <section className="run-data-section">
+        <h3>Input</h3>
+        <pre>{run.input}</pre>
+      </section>
+      <section className="run-data-section">
+        <h3>{run.status === 'failed' ? 'Last output' : 'Output'}</h3>
+        <pre>{run.output}</pre>
+      </section>
+      {run.error && (
+        <div className="run-error-detail" role="note">
+          <AlertCircle size={14} />
+          <span>{run.error}</span>
+        </div>
+      )}
+      <p className="inspector-footnote">Sample values only; actual node I/O will appear after backend execution is connected.</p>
+    </div>
+  )
+}
+
+function ExecutionLog({
+  nodes,
+  isOpen,
+  onToggle,
+  onSelectNode,
+}: {
+  nodes: WorkflowNode[]
+  isOpen: boolean
+  onToggle: () => void
+  onSelectNode: (nodeId: string) => void
+}) {
+  return (
+    <section className={`execution-log-drawer ${isOpen ? 'open' : ''}`}>
+      <button
+        aria-expanded={isOpen}
+        className="execution-log-toggle"
+        onClick={onToggle}
+        type="button"
+      >
+        <span className="execution-log-title">
+          <PanelBottom size={15} />
+          Execution log
+          <span className="sample-chip">SAMPLE</span>
+        </span>
+        <span className="execution-log-toggle-copy">{isOpen ? 'Hide log' : 'Show log'}</span>
+        <ChevronDown className={isOpen ? 'log-chevron open' : 'log-chevron'} size={15} />
+      </button>
+      {isOpen && (
+        <div className="execution-log-entries" role="list" aria-label="Example execution events">
+          {nodes.map((node) => {
+            const run: SampleNodeRun = node.data.run ?? {
+              ...sampleRunDetails[node.data.pipelineType],
+              status: 'pending',
+            }
+            const message = run.status === 'failed'
+              ? run.error ?? 'Step failed.'
+              : run.status === 'running'
+                ? 'Step is currently running in this simulated replay.'
+                : run.status === 'pending'
+                  ? 'Waiting for upstream steps.'
+                  : run.output
+
+            return (
+              <button
+                className={`execution-log-entry ${run.status}`}
+                key={node.id}
+                onClick={() => onSelectNode(node.id)}
+                role="listitem"
+                type="button"
+              >
+                <span className="execution-log-time">{run.status === 'pending' ? '--:--' : run.duration}</span>
+                <RunStatusIcon status={run.status} />
+                <strong>{node.data.label}</strong>
+                <span className="execution-log-message">{message}</span>
+              </button>
+            )
+          })}
+        </div>
+      )}
+    </section>
+  )
+}
 
 function NodeConfiguration({
   node,
