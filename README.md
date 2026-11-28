@@ -51,6 +51,45 @@ instead of an unsupported answer. Grounding checks report evidence threshold, Ge
 support flag, and citation validity; these are basic checks, not independent factual
 verification.
 
+### Render demo deployment
+
+The root `render.yaml` defines a free Render web service for the API. In Render, create a
+Blueprint from this repository and provide these prompted environment variables:
+
+- `GEMINI_API_KEY` — your Gemini key. Enter it in Render's environment-variable prompt;
+  never add it to `render.yaml` or Git.
+- `CORS_ORIGINS` — a JSON array containing the exact deployed frontend origin, for example
+  `["https://your-ragkit-ui.example"]`. Use `[]` until a frontend origin is available.
+
+The service exposes `/health`, `/docs`, and `/openapi.json`. After deployment, set the
+service URL and frontend URL in PowerShell, then smoke-test health, project CRUD, and CORS:
+
+```powershell
+$apiUrl = "https://YOUR-SERVICE.onrender.com"
+$frontendOrigin = "https://YOUR-FRONTEND.example"
+Invoke-RestMethod "$apiUrl/health"
+Invoke-RestMethod "$apiUrl/openapi.json" | Out-Null
+$project = Invoke-RestMethod -Method Post `
+  -Uri "$apiUrl/api/projects" `
+  -ContentType "application/json" `
+  -Body '{"name":"Deployment smoke test"}'
+Invoke-RestMethod -Method Delete -Uri "$apiUrl/api/projects/$($project.id)"
+Invoke-WebRequest -Method Options `
+  -Uri "$apiUrl/api/projects" `
+  -Headers @{
+    Origin = $frontendOrigin
+    "Access-Control-Request-Method" = "POST"
+  } | Select-Object -ExpandProperty Headers
+```
+
+**Storage limitation:** the free Render service has an ephemeral filesystem and spins down
+when idle. SQLite data, Chroma vectors, and uploaded PDFs can be lost on spin-down, restart,
+or redeploy. This setup is for a temporary demo, not durable project data. Render Free does
+not support persistent disks; durable local-file storage requires a paid service with a
+persistent disk, or a separately designed external database/vector/file-storage setup.
+The API uses disk-backed SQLite and Chroma locally, but do not treat the free deployment as
+persistent.
+
 ### Projects and knowledge-base lifecycle
 
 - `POST /api/projects` — create a project with `{"name":"Support","description":"..."}`.
