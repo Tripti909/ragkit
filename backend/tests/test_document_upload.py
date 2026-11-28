@@ -11,6 +11,7 @@ from sqlalchemy.engine import URL
 from sqlalchemy.orm import Session
 
 from app.database import create_database_engine, init_db
+from app.integrations import create_chroma_client, create_chroma_collection
 from app.models import Document, Project
 from app.routers.documents import (
     delete_document,
@@ -19,6 +20,8 @@ from app.routers.documents import (
     upload_document,
 )
 from app.settings import Settings
+from app.schemas.rag import FALLBACK_ANSWER, GroundedAnswerDraft
+from app.services.rag import answer_question
 
 
 class FakeGeminiClient:
@@ -102,6 +105,8 @@ class DocumentUploadTests(unittest.TestCase):
             upload_directory=root / "uploads",
             chunk_size_chars=100,
             chunk_overlap_chars=10,
+            chroma_persist_directory=root / "chroma",
+            chroma_collection_name="upload_test_documents",
         )
         self.collection = FakeChromaCollection()
 
@@ -184,6 +189,81 @@ class DocumentUploadTests(unittest.TestCase):
         self.assertEqual(response.project_id, project.id)
         self.assertEqual(list_documents(self.db, project.id)[0].id, response.id)
         self.assertEqual(list_documents(self.db, "another-project"), [])
+
+    def test_pdf_upload_indexes_into_chroma_and_retrieves_with_citation(self) -> None:
+        upload = UploadFile(
+            filename="manual.pdf",
+            file=BytesIO(self._make_pdf("RagKit setup requires a configured API key.")),
+        )
+
+        with (
+            patch("app.routers.documents.get_settings", return_value=self.settings),
+            patch(
+                "app.routers.documents.create_gemini_client",
+                return_value=FakeGeminiClient(),
+            ),
+            patch(
+                "app.routers.documents.embed_texts",
+                return_value=[[1.0, 0.0]],
+            ) as embed_documents,
+        ):
+            uploaded = upload_document(upload, self.db, None)
+
+        embed_documents.assert_called_once()
+        self.assertEqual(uploaded.status, "indexed")
+        self.assertEqual(uploaded.page_count, 1)
+        self.assertEqual(uploaded.chunk_count, 1)
+        self.assertTrue(
+            (self.settings.upload_directory / f"{uploaded.id}.pdf").is_file()
+        )
+
+        chroma_client = create_chroma_client(self.settings)
+        try:
+            collection = create_chroma_collection(chroma_client, self.settings)
+            with (
+                patch(
+                    "app.services.rag.embed_texts",
+                    return_value=[[1.0, 0.0]],
+                ),
+                patch(
+                    "app.services.rag.generate_answer",
+                    return_value=GroundedAnswerDraft(
+                        supported=True,
+                        answer="Configure the API key.",
+                        citation_ids=["S1"],
+                    ),
+                ),
+            ):
+                response = answer_question(
+                    "How is setup configured?",
+                    collection,
+                    object(),
+                    settings=self.settings,
+                )
+            self.assertTrue(response.grounded)
+            self.assertEqual(response.answer, "Configure the API key.")
+            self.assertEqual(response.citations[0].filename, "manual.pdf")
+            self.assertEqual(response.citations[0].page_number, 1)
+
+            with (
+                patch(
+                    "app.services.rag.embed_texts",
+                    return_value=[[0.0, 1.0]],
+                ),
+                patch("app.services.rag.generate_answer") as generate_answer,
+            ):
+                unsupported = answer_question(
+                    "What is the unrelated subject?",
+                    collection,
+                    object(),
+                    settings=self.settings,
+                )
+            self.assertFalse(unsupported.grounded)
+            self.assertEqual(unsupported.answer, FALLBACK_ANSWER)
+            self.assertEqual(unsupported.citations, [])
+            generate_answer.assert_not_called()
+        finally:
+            chroma_client.close()
 
     def test_reindex_updates_vectors_counts_and_metadata(self) -> None:
         document_id = "44332325-3757-432e-9fd8-411a26dd42d7"
