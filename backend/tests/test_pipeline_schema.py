@@ -19,7 +19,7 @@ class PipelineDefinitionTests(unittest.TestCase):
                 {
                     "id": "answer",
                     "type": "chat_output",
-                    "config": {"format": "text"},
+                    "config": {"responseFormat": "plain_text"},
                     "position": {"x": 360, "y": 120},
                 },
             ],
@@ -75,6 +75,33 @@ class PipelineDefinitionTests(unittest.TestCase):
             "nodes": [
                 {**self.pipeline["nodes"][0], "type": "unknown"},
                 self.pipeline["nodes"][1],
+            ],
+        }
+
+        with self.assertRaises(ValidationError):
+            PipelineDefinition.model_validate(invalid_pipeline)
+
+    def test_rejects_cycles_in_pipeline_graph(self) -> None:
+        invalid_pipeline = {
+            **self.pipeline,
+            "edges": [
+                {"id": "forward", "source": "documents", "target": "answer"},
+                {"id": "backward", "source": "answer", "target": "documents"},
+            ],
+        }
+
+        with self.assertRaisesRegex(ValidationError, "must not contain cycles"):
+            PipelineDefinition.model_validate(invalid_pipeline)
+
+    def test_rejects_invalid_node_configuration(self) -> None:
+        invalid_pipeline = {
+            **self.pipeline,
+            "nodes": [
+                self.pipeline["nodes"][0],
+                {
+                    **self.pipeline["nodes"][1],
+                    "config": {"responseFormat": "html"},
+                },
             ],
         }
 

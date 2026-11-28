@@ -2,6 +2,7 @@ from typing import Annotated, Literal
 
 from pydantic import Field, StringConstraints
 
+from app.schemas.execution import ExecutionResponse
 from app.schemas.pipeline import PipelineModel
 
 FALLBACK_ANSWER = (
@@ -24,6 +25,7 @@ class ChatRequest(PipelineModel):
         str, StringConstraints(strip_whitespace=True, min_length=1, max_length=4000)
     ]
     top_k: int | None = Field(default=None, ge=1, le=10)
+    pipeline_id: str | None = Field(default=None, min_length=1)
 
 
 class RetrievedChunk(PipelineModel):
@@ -51,6 +53,7 @@ class ChatResponse(PipelineModel):
     grounded: bool
     citations: list[Citation]
     retrieved_chunks: list[RetrievedChunk]
+    execution: ExecutionResponse | None = None
 
 
 class GroundedAnswerDraft(PipelineModel):

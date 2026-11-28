@@ -1,3 +1,5 @@
+from typing import Literal
+
 import chromadb
 from google import genai
 
@@ -31,10 +33,18 @@ def create_chroma_client(settings: Settings | None = None) -> chromadb.ClientAPI
 def create_chroma_collection(
     client: chromadb.ClientAPI,
     settings: Settings | None = None,
+    collection_name: str | None = None,
+    distance_metric: Literal["cosine", "euclidean"] = "cosine",
 ) -> chromadb.Collection:
     active_settings = settings or get_settings()
-    return client.get_or_create_collection(
-        name=active_settings.chroma_collection_name,
-        metadata={"hnsw:space": "cosine"},
+    chroma_space = "l2" if distance_metric == "euclidean" else "cosine"
+    collection = client.get_or_create_collection(
+        name=collection_name or active_settings.chroma_collection_name,
+        metadata={"hnsw:space": chroma_space},
         embedding_function=None,
     )
+    if collection.metadata.get("hnsw:space", "l2") != chroma_space:
+        raise ValueError(
+            f"ChromaDB collection '{collection.name}' uses a different distance metric."
+        )
+    return collection

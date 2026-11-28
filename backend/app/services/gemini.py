@@ -19,6 +19,7 @@ def embed_texts(
     texts: list[str],
     task: EmbeddingTask,
     settings: Settings | None = None,
+    model: str | None = None,
 ) -> list[list[float]]:
     active_settings = settings or get_settings()
     embeddings: list[list[float]] = []
@@ -27,7 +28,7 @@ def embed_texts(
         batch = texts[start : start + active_settings.embedding_batch_size]
         try:
             response = client.models.embed_content(
-                model=active_settings.gemini_embedding_model,
+                model=model or active_settings.gemini_embedding_model,
                 contents=batch,
                 config=types.EmbedContentConfig(task_type=task),
             )
@@ -45,6 +46,26 @@ def embed_texts(
             embeddings.append([float(value) for value in values])
 
     return embeddings
+
+
+def generate_text(
+    client: genai.Client,
+    prompt: str,
+    model: str,
+    temperature: float,
+) -> str:
+    try:
+        response = client.models.generate_content(
+            model=model,
+            contents=prompt,
+            config=types.GenerateContentConfig(temperature=temperature),
+        )
+    except errors.APIError as exc:
+        raise GeminiServiceError("Gemini could not generate text.") from exc
+
+    if not response.text:
+        raise GeminiServiceError("Gemini returned an empty response.")
+    return response.text.strip()
 
 
 def generate_answer(

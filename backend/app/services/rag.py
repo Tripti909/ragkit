@@ -1,5 +1,5 @@
 import json
-from typing import Any
+from typing import Any, Literal
 
 import chromadb
 from google import genai
@@ -38,7 +38,7 @@ def answer_question(
         include=["documents", "metadatas", "distances"],
     )
 
-    retrieved = _make_retrieved_chunks(results)
+    retrieved = make_retrieved_chunks(results)
     eligible = [
         chunk
         for chunk in retrieved
@@ -81,7 +81,10 @@ def answer_question(
     )
 
 
-def _make_retrieved_chunks(results: dict[str, Any]) -> list[RetrievedChunk]:
+def make_retrieved_chunks(
+    results: dict[str, Any],
+    distance_metric: Literal["cosine", "euclidean"] = "cosine",
+) -> list[RetrievedChunk]:
     ids = results.get("ids", [[]])[0] or []
     documents = results.get("documents", [[]])[0] or []
     metadatas = results.get("metadatas", [[]])[0] or []
@@ -104,6 +107,12 @@ def _make_retrieved_chunks(results: dict[str, Any]) -> list[RetrievedChunk]:
         except (KeyError, TypeError, ValueError) as exc:
             raise ValueError("ChromaDB returned incomplete source metadata.") from exc
 
+        distance_value = float(distance)
+        similarity_score = (
+            1.0 - distance_value
+            if distance_metric == "cosine"
+            else 1.0 / (1.0 + max(0.0, distance_value))
+        )
         chunks.append(
             RetrievedChunk(
                 source_id=f"S{index}",
@@ -112,7 +121,7 @@ def _make_retrieved_chunks(results: dict[str, Any]) -> list[RetrievedChunk]:
                 filename=filename,
                 page_number=page_number,
                 rank=index,
-                similarity_score=max(-1.0, min(1.0, 1.0 - float(distance))),
+                similarity_score=max(-1.0, min(1.0, similarity_score)),
                 text=text,
             )
         )

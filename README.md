@@ -59,6 +59,28 @@ Invoke-RestMethod -Method Post `
   -Body '{"query":"What does the guide say?"}'
 ```
 
+### Workflow pipeline execution
+
+The backend validates and executes these workflow node types: Document Loader, Text Splitter,
+Embedding Generator, Vector Database, Retriever (`semantic_retriever`), Prompt Template, LLM,
+and Chat Output. It rejects cyclic graphs and invalid node configuration before saving or
+running them. Other node types in the schema are not executable yet.
+
+- `POST /api/pipelines/validate` — validate a pipeline and receive its execution order.
+- `POST /api/pipelines` — save a valid pipeline definition.
+- `POST /api/pipelines/{pipelineId}/run` — run a saved pipeline with `{"inputs":{"query":"..."}}`.
+- `POST /api/pipelines/{pipelineId}/run/stream` — stream its node lifecycle events as Server-Sent Events.
+- `GET /api/executions/{executionId}` — retrieve its saved final output and per-node trace.
+- `POST /api/chat` accepts an optional `pipelineId`; when provided, its response includes the
+  pipeline trace. `POST /api/chat/stream` streams the same workflow-backed chat events.
+
+The stream emits `execution`, `node`, `complete`, or `error` events. Node events include
+pending/running/completed/failed/skipped states, duration, input/output previews, timestamps,
+and errors. Events are also persisted, so the execution endpoint can be polled while a run
+is active. Large document lists and embedding vectors are summarized to keep SQLite records
+bounded. `timeoutSeconds` is checked between nodes and after each node finishes; it does not
+interrupt a Gemini request already in progress.
+
 ### Pipeline JSON contract
 
 Pipelines use schema version `1.0`. Nodes contain an `id`, a supported `type`, a `config` object, and an `x`/`y` canvas `position`. Edges connect node IDs with `source` and `target`; React Flow handle IDs are optional. `executionSettings` currently supports `timeoutSeconds` and `failFast`.
