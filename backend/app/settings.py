@@ -1,7 +1,7 @@
 from functools import lru_cache
 from pathlib import Path
 
-from pydantic import SecretStr
+from pydantic import Field, SecretStr, model_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 
@@ -18,6 +18,25 @@ class Settings(BaseSettings):
     gemini_api_key: SecretStr | None = None
     gemini_model: str = "gemini-2.5-flash"
     gemini_embedding_model: str = "gemini-embedding-001"
+    upload_directory: Path = Path("data/uploads")
+    max_upload_size_bytes: int = Field(default=20 * 1024 * 1024, gt=0)
+    chunk_size_chars: int = Field(default=1000, gt=0)
+    chunk_overlap_chars: int = Field(default=150, ge=0)
+    embedding_batch_size: int = Field(default=64, gt=0)
+    retrieval_top_k: int = Field(default=5, ge=1, le=10)
+    minimum_similarity_score: float = Field(default=0.35, ge=-1, le=1)
+    cors_origins: list[str] = Field(
+        default_factory=lambda: [
+            "http://localhost:5173",
+            "http://127.0.0.1:5173",
+        ]
+    )
+
+    @model_validator(mode="after")
+    def validate_chunking_settings(self) -> "Settings":
+        if self.chunk_overlap_chars >= self.chunk_size_chars:
+            raise ValueError("chunk_overlap_chars must be less than chunk_size_chars")
+        return self
 
 
 @lru_cache

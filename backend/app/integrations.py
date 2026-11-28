@@ -4,10 +4,14 @@ from google import genai
 from app.settings import Settings, get_settings
 
 
+class MissingGeminiApiKeyError(RuntimeError):
+    pass
+
+
 def create_gemini_client(settings: Settings | None = None) -> genai.Client:
     active_settings = settings or get_settings()
     if active_settings.gemini_api_key is None:
-        raise RuntimeError(
+        raise MissingGeminiApiKeyError(
             "GEMINI_API_KEY is required before using Gemini services. "
             "Set it in backend/.env or the process environment."
         )
@@ -31,5 +35,6 @@ def create_chroma_collection(
     active_settings = settings or get_settings()
     return client.get_or_create_collection(
         name=active_settings.chroma_collection_name,
+        metadata={"hnsw:space": "cosine"},
         embedding_function=None,
     )

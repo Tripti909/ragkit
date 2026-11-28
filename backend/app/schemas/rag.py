@@ -1,0 +1,59 @@
+from typing import Annotated, Literal
+
+from pydantic import Field, StringConstraints
+
+from app.schemas.pipeline import PipelineModel
+
+FALLBACK_ANSWER = (
+    "I couldn't find enough information in the indexed documents to answer that question."
+)
+
+
+class DocumentResponse(PipelineModel):
+    id: str
+    filename: str
+    content_type: str
+    size_bytes: int
+    status: Literal["indexed"]
+    page_count: int
+    chunk_count: int
+
+
+class ChatRequest(PipelineModel):
+    query: Annotated[
+        str, StringConstraints(strip_whitespace=True, min_length=1, max_length=4000)
+    ]
+    top_k: int | None = Field(default=None, ge=1, le=10)
+
+
+class RetrievedChunk(PipelineModel):
+    source_id: str
+    chunk_id: str
+    document_id: str
+    filename: str
+    page_number: int = Field(ge=1)
+    rank: int = Field(ge=1)
+    similarity_score: float = Field(ge=-1, le=1)
+    text: str
+
+
+class Citation(PipelineModel):
+    source_id: str
+    document_id: str
+    filename: str
+    page_number: int = Field(ge=1)
+    similarity_score: float = Field(ge=-1, le=1)
+    text: str
+
+
+class ChatResponse(PipelineModel):
+    answer: str
+    grounded: bool
+    citations: list[Citation]
+    retrieved_chunks: list[RetrievedChunk]
+
+
+class GroundedAnswerDraft(PipelineModel):
+    supported: bool
+    answer: str
+    citation_ids: list[str] = Field(default_factory=list)
