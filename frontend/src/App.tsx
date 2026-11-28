@@ -4,51 +4,129 @@ import {
   type ChangeEvent,
   type DragEvent,
   type FormEvent,
+  type PointerEvent as ReactPointerEvent,
   type ReactNode,
 } from 'react'
 import {
   addEdge,
   Background,
   Controls,
+  Handle,
   MiniMap,
+  Position,
   ReactFlow,
+  ReactFlowProvider,
+  EdgeChangeset,
+  NodeChangeset,
   useEdgesState,
   useNodesState,
+  useReactFlow,
   type Connection,
   type Edge,
   type Node,
+  type NodeProps,
+  type OnEdgesChange,
+  type OnNodesChange,
 } from '@xyflow/react'
 import {
   ArrowDown,
   ArrowRight,
   AlertCircle,
   BookOpen,
+  Bug,
   CheckCircle2,
   ChevronDown,
   CircleHelp,
   Command,
+  Database,
+  FileInput,
   FileText,
+  FlaskConical,
   GitBranch,
   LayoutDashboard,
   Loader2,
   MessageSquare,
   Moon,
   MoreHorizontal,
+  Play,
   Plus,
   Search,
+  Save,
+  Scissors,
   Send,
-  Settings,
   Sparkles,
+  Settings,
   Sun,
+  Trash2,
   Upload,
   Workflow,
   X,
+  type LucideIcon,
 } from 'lucide-react'
 import '@xyflow/react/dist/style.css'
 import './App.css'
 
 type Theme = 'dark' | 'light'
 type Page = 'overview' | 'knowledge' | 'workflows' | 'playground'
+type PipelineNodeType =
+  | 'document_loader'
+  | 'text_splitter'
+  | 'embedding_generator'
+  | 'vector_database'
+  | 'semantic_retriever'
+  | 'prompt_template'
+  | 'llm'
+  | 'chat_output'
+
+type ConfigField = {
+  key: string
+  label: string
+  type: 'text' | 'number' | 'textarea' | 'select'
+  defaultValue: string | number
+  options?: string[]
+  min?: number
+  max?: number
+  description?: string
+}
+
+type PipelineNodeDefinition = {
+  type: PipelineNodeType
+  label: string
+  category: string
+  description: string
+  icon: LucideIcon
+  fields: ConfigField[]
+}
+
+type WorkflowNodeData = {
+  pipelineType: PipelineNodeType
+  label: string
+  description: string
+  config: Record<string, unknown>
+}
+
+type WorkflowNode = Node<WorkflowNodeData, 'pipeline'>
+
+type SavedWorkflow = {
+  id: string
+  name: string
+  schemaVersion: '1.0'
+  revision: number
+  nodes: Array<{
+    id: string
+    type: PipelineNodeType
+    config: Record<string, unknown>
+    position: { x: number; y: number }
+  }>
+  edges: Array<{
+    id: string
+    source: string
+    target: string
+    sourceHandle: string | null
+    targetHandle: string | null
+  }>
+  executionSettings: { timeoutSeconds: number; failFast: boolean }
+}
 
 const pageTitles: Record<Page, string> = {
   overview: 'Overview',
@@ -57,30 +135,362 @@ const pageTitles: Record<Page, string> = {
   playground: 'Chat playground',
 }
 
-const initialNodes: Node[] = [
+const nodeCatalog: PipelineNodeDefinition[] = [
   {
-    id: 'documents',
-    type: 'input',
-    position: { x: 80, y: 120 },
-    data: { label: 'Document sources' },
+    type: 'document_loader',
+    label: 'Document Loader',
+    category: 'Sources',
+    description: 'Bring documents into the workflow.',
+    icon: FileInput,
+    fields: [
+      {
+        key: 'source',
+        label: 'Source',
+        type: 'select',
+        defaultValue: 'knowledge_base',
+        options: ['knowledge_base', 'uploaded_files'],
+      },
+      { key: 'fileIds', label: 'Document IDs', type: 'text', defaultValue: '' },
+    ],
   },
   {
-    id: 'retrieve',
-    position: { x: 360, y: 120 },
-    data: { label: 'Retrieve context' },
+    type: 'text_splitter',
+    label: 'Text Splitter',
+    category: 'Preparation',
+    description: 'Split documents into searchable chunks.',
+    icon: Scissors,
+    fields: [
+      { key: 'chunkSize', label: 'Chunk size', type: 'number', defaultValue: 1000, min: 100 },
+      { key: 'chunkOverlap', label: 'Chunk overlap', type: 'number', defaultValue: 150, min: 0 },
+    ],
   },
   {
-    id: 'answer',
-    type: 'output',
-    position: { x: 640, y: 120 },
-    data: { label: 'Generate answer' },
+    type: 'embedding_generator',
+    label: 'Embedding Generator',
+    category: 'Preparation',
+    description: 'Create vector representations of text.',
+    icon: Sparkles,
+    fields: [{ key: 'model', label: 'Model', type: 'text', defaultValue: 'default' }],
+  },
+  {
+    type: 'vector_database',
+    label: 'Vector Database',
+    category: 'Storage & Retrieval',
+    description: 'Store and search document vectors.',
+    icon: Database,
+    fields: [
+      { key: 'collectionName', label: 'Collection name', type: 'text', defaultValue: 'ragkit-documents' },
+      {
+        key: 'distanceMetric',
+        label: 'Distance metric',
+        type: 'select',
+        defaultValue: 'cosine',
+        options: ['cosine', 'euclidean'],
+      },
+    ],
+  },
+  {
+    type: 'semantic_retriever',
+    label: 'Retriever',
+    category: 'Storage & Retrieval',
+    description: 'Find relevant chunks for a question.',
+    icon: Search,
+    fields: [
+      { key: 'topK', label: 'Results to retrieve', type: 'number', defaultValue: 5, min: 1, max: 50 },
+      {
+        key: 'scoreThreshold',
+        label: 'Minimum score',
+        type: 'number',
+        defaultValue: 0.65,
+        min: 0,
+        max: 1,
+      },
+    ],
+  },
+  {
+    type: 'prompt_template',
+    label: 'Prompt Template',
+    category: 'Generation',
+    description: 'Shape the instructions sent to the model.',
+    icon: FileText,
+    fields: [
+      {
+        key: 'template',
+        label: 'Prompt',
+        type: 'textarea',
+        defaultValue: 'Answer using only the supplied context.\n\nContext:\n{{context}}\n\nQuestion:\n{{question}}',
+        description: 'Template variables are illustrative until the backend contract is connected.',
+      },
+    ],
+  },
+  {
+    type: 'llm',
+    label: 'LLM',
+    category: 'Generation',
+    description: 'Generate a response from the prompt and context.',
+    icon: Sparkles,
+    fields: [
+      { key: 'model', label: 'Model', type: 'text', defaultValue: 'default' },
+      { key: 'temperature', label: 'Temperature', type: 'number', defaultValue: 0.2, min: 0, max: 2 },
+    ],
+  },
+  {
+    type: 'chat_output',
+    label: 'Chat Output',
+    category: 'Outputs',
+    description: 'Return the final answer to the chat.',
+    icon: MessageSquare,
+    fields: [
+      {
+        key: 'responseFormat',
+        label: 'Response format',
+        type: 'select',
+        defaultValue: 'markdown',
+        options: ['markdown', 'plain_text'],
+      },
+    ],
   },
 ]
 
-const initialEdges: Edge[] = [
-  { id: 'documents-retrieve', source: 'documents', target: 'retrieve', animated: true },
-  { id: 'retrieve-answer', source: 'retrieve', target: 'answer', animated: true },
+const nodeCategories = [...new Set(nodeCatalog.map((node) => node.category))]
+
+function isPipelineNodeType(value: unknown): value is PipelineNodeType {
+  return nodeCatalog.some((definition) => definition.type === value)
+}
+
+function getNodeDefinition(type: PipelineNodeType) {
+  return nodeCatalog.find((definition) => definition.type === type)!
+}
+
+function createWorkflowNode(
+  id: string,
+  type: PipelineNodeType,
+  position: { x: number; y: number },
+  config?: Record<string, unknown>,
+): WorkflowNode {
+  const definition = getNodeDefinition(type)
+  const defaultConfig = Object.fromEntries(
+    definition.fields.map((field) => [field.key, field.defaultValue]),
+  )
+
+  return {
+    id,
+    type: 'pipeline',
+    position,
+    data: {
+      pipelineType: type,
+      label: definition.label,
+      description: definition.description,
+      config: { ...defaultConfig, ...config },
+    },
+  }
+}
+
+const initialNodePositions: Array<{ type: PipelineNodeType; x: number; y: number }> = [
+  { type: 'document_loader', x: 80, y: 90 },
+  { type: 'text_splitter', x: 310, y: 90 },
+  { type: 'embedding_generator', x: 540, y: 90 },
+  { type: 'vector_database', x: 770, y: 90 },
+  { type: 'semantic_retriever', x: 770, y: 310 },
+  { type: 'prompt_template', x: 540, y: 310 },
+  { type: 'llm', x: 310, y: 310 },
+  { type: 'chat_output', x: 80, y: 310 },
 ]
+
+const initialNodes = initialNodePositions.map(({ type, x, y }, index) =>
+  createWorkflowNode(`node-${index + 1}`, type, { x, y }),
+)
+
+const initialEdges: Edge[] = initialNodes.slice(1).map((node, index) => ({
+  id: `edge-${index + 1}`,
+  source: initialNodes[index].id,
+  target: node.id,
+  type: 'smoothstep',
+  animated: true,
+}))
+
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return typeof value === 'object' && value !== null && !Array.isArray(value)
+}
+
+function isSavedWorkflow(value: unknown): value is SavedWorkflow {
+  if (
+    !isRecord(value)
+    || typeof value.id !== 'string'
+    || typeof value.name !== 'string'
+    || value.schemaVersion !== '1.0'
+    || typeof value.revision !== 'number'
+    || !Array.isArray(value.nodes)
+    || !Array.isArray(value.edges)
+    || !isRecord(value.executionSettings)
+    || typeof value.executionSettings.timeoutSeconds !== 'number'
+    || typeof value.executionSettings.failFast !== 'boolean'
+  ) {
+    return false
+  }
+
+  const validNodes = value.nodes.every((node) =>
+    isRecord(node)
+    && typeof node.id === 'string'
+    && isPipelineNodeType(node.type)
+    && isRecord(node.config)
+    && isRecord(node.position)
+    && typeof node.position.x === 'number'
+    && Number.isFinite(node.position.x)
+    && typeof node.position.y === 'number'
+    && Number.isFinite(node.position.y),
+  )
+  const validEdges = value.edges.every((edge) =>
+    isRecord(edge)
+    && typeof edge.id === 'string'
+    && typeof edge.source === 'string'
+    && typeof edge.target === 'string'
+    && (edge.sourceHandle === null || typeof edge.sourceHandle === 'string')
+    && (edge.targetHandle === null || typeof edge.targetHandle === 'string'),
+  )
+
+  return validNodes && validEdges
+}
+
+function readWorkflowDraft(): {
+  name: string
+  nodes: WorkflowNode[]
+  edges: Edge[]
+  notice: string
+  saved: boolean
+} {
+  const defaultDraft = {
+    name: 'RAG support assistant',
+    nodes: initialNodes,
+    edges: initialEdges,
+    notice: '',
+    saved: false,
+  }
+
+  try {
+    const storedDraft = window.localStorage.getItem('ragkit-workflow-draft')
+    if (!storedDraft) return defaultDraft
+
+    const parsed: unknown = JSON.parse(storedDraft)
+    if (!isSavedWorkflow(parsed)) {
+      return {
+        ...defaultDraft,
+        notice: 'The saved workflow draft is invalid. The example workflow was loaded instead.',
+      }
+    }
+
+    const nodeIds = new Set(parsed.nodes.map((node) => node.id))
+    const edgeIds = new Set(parsed.edges.map((edge) => edge.id))
+    const connections = new Set(parsed.edges.map((edge) =>
+      JSON.stringify([edge.source, edge.sourceHandle, edge.target, edge.targetHandle]),
+    ))
+    if (
+      nodeIds.size !== parsed.nodes.length
+      || edgeIds.size !== parsed.edges.length
+      || parsed.edges.some((edge) =>
+        !nodeIds.has(edge.source)
+        || !nodeIds.has(edge.target)
+        || edge.source === edge.target,
+      )
+      || connections.size !== parsed.edges.length
+    ) {
+      return {
+        ...defaultDraft,
+        notice: 'The saved workflow contains invalid nodes or connections. The example workflow was loaded instead.',
+      }
+    }
+
+    return {
+      name: parsed.name,
+      nodes: parsed.nodes.map((node) =>
+        createWorkflowNode(node.id, node.type, node.position, node.config),
+      ),
+      edges: parsed.edges.map((edge) => ({
+        id: edge.id,
+        source: edge.source,
+        target: edge.target,
+        sourceHandle: edge.sourceHandle,
+        targetHandle: edge.targetHandle,
+        type: 'smoothstep',
+        animated: true,
+      })),
+      notice: 'Restored a workflow saved in this browser. It has not been sent to the backend.',
+      saved: true,
+    }
+  } catch (error) {
+    const detail = error instanceof Error ? ` ${error.message}` : ''
+    return {
+      ...defaultDraft,
+      notice: `Could not read the saved workflow draft.${detail} The example workflow was loaded instead.`,
+    }
+  }
+}
+
+function createPipelinePayload(
+  name: string,
+  nodes: WorkflowNode[],
+  edges: Edge[],
+): SavedWorkflow {
+  return {
+    id: 'ragkit-local-workflow',
+    name: name.trim() || 'Untitled workflow',
+    schemaVersion: '1.0',
+    revision: 1,
+    nodes: nodes.map((node) => ({
+      id: node.id,
+      type: node.data.pipelineType,
+      config: node.data.config,
+      position: node.position,
+    })),
+    edges: edges.map((edge) => ({
+      id: edge.id,
+      source: edge.source,
+      target: edge.target,
+      sourceHandle: edge.sourceHandle ?? null,
+      targetHandle: edge.targetHandle ?? null,
+    })),
+    executionSettings: { timeoutSeconds: 300, failFast: true },
+  }
+}
+
+function validateWorkflow(nodes: WorkflowNode[], edges: Edge[]): string[] {
+  const issues: string[] = []
+  const nodeIds = new Set(nodes.map((node) => node.id))
+  if (nodeIds.size !== nodes.length) issues.push('Node IDs must be unique.')
+
+  if (nodes.length === 0) issues.push('Add at least one node.')
+  if (!nodes.some((node) => node.data.pipelineType === 'document_loader')) {
+    issues.push('Add a Document Loader node.')
+  }
+  if (!nodes.some((node) => node.data.pipelineType === 'chat_output')) {
+    issues.push('Add a Chat Output node.')
+  }
+  if (nodes.length > 1 && edges.length === 0) issues.push('Connect the nodes to define a flow.')
+
+  const connectedNodeIds = new Set(edges.flatMap((edge) => [edge.source, edge.target]))
+  if (nodes.length > 1) {
+    for (const node of nodes) {
+      if (!connectedNodeIds.has(node.id)) issues.push(`${node.data.label} is not connected.`)
+    }
+  }
+
+  for (const edge of edges) {
+    if (!nodeIds.has(edge.source) || !nodeIds.has(edge.target)) {
+      issues.push(`Connection "${edge.id}" points to a missing node.`)
+    } else if (edge.source === edge.target) {
+      issues.push(`Connection "${edge.id}" cannot connect a node to itself.`)
+    }
+  }
+
+  const connectionKeys = edges.map((edge) =>
+    JSON.stringify([edge.source, edge.sourceHandle, edge.target, edge.targetHandle]),
+  )
+  if (new Set(connectionKeys).size !== connectionKeys.length) {
+    issues.push('Remove duplicate connections.')
+  }
+
+  return [...new Set(issues)]
+}
 
 function readSavedTheme(): Theme {
   return window.localStorage.getItem('ragkit-theme') === 'light' ? 'light' : 'dark'
@@ -89,8 +499,13 @@ function readSavedTheme(): Theme {
 function App() {
   const [theme, setTheme] = useState<Theme>(readSavedTheme)
   const [page, setPage] = useState<Page>('overview')
-  const [nodes, setNodes, onNodesChange] = useNodesState(initialNodes)
-  const [edges, setEdges, onEdgesChange] = useEdgesState(initialEdges)
+  const [restoredWorkflow] = useState(readWorkflowDraft)
+  const [nodes, setNodes, onNodesChange] = useNodesState<WorkflowNode>(restoredWorkflow.nodes)
+  const [edges, setEdges, onEdgesChange] = useEdgesState(restoredWorkflow.edges)
+  const [workflowName, setWorkflowName] = useState(restoredWorkflow.name)
+  const [workflowDirty, setWorkflowDirty] = useState(false)
+  const [workflowHasSaved, setWorkflowHasSaved] = useState(restoredWorkflow.saved)
+  const [workflowNotice, setWorkflowNotice] = useState(restoredWorkflow.notice)
 
   function toggleTheme() {
     const nextTheme = theme === 'dark' ? 'light' : 'dark'
@@ -98,19 +513,57 @@ function App() {
     window.localStorage.setItem('ragkit-theme', nextTheme)
   }
 
-  function handleConnect(connection: Connection) {
-    setEdges((currentEdges) => addEdge({ ...connection, animated: true }, currentEdges))
+  function markWorkflowDirty() {
+    setWorkflowDirty(true)
+    setWorkflowNotice('')
   }
 
-  function addWorkflowNode() {
+  function handleConnect(connection: Connection) {
+    setEdges((currentEdges) =>
+      addEdge({ ...connection, type: 'smoothstep', animated: true }, currentEdges),
+    )
+    markWorkflowDirty()
+  }
+
+  function addWorkflowNode(
+    type: PipelineNodeType,
+    position: { x: number; y: number },
+  ): string {
+    const nodeId = `node-${Date.now()}-${nodes.length}`
     setNodes((currentNodes) => [
       ...currentNodes,
-      {
-        id: `step-${Date.now()}`,
-        position: { x: 180, y: 300 },
-        data: { label: 'New step' },
-      },
+      createWorkflowNode(nodeId, type, position),
     ])
+    markWorkflowDirty()
+    return nodeId
+  }
+
+  function updateWorkflowNodeConfig(
+    nodeId: string,
+    key: string,
+    value: string | number,
+  ) {
+    setNodes((currentNodes) =>
+      currentNodes.map((node) =>
+        node.id === nodeId
+          ? { ...node, data: { ...node.data, config: { ...node.data.config, [key]: value } } }
+          : node,
+      ),
+    )
+    markWorkflowDirty()
+  }
+
+  function saveWorkflow() {
+    const payload = createPipelinePayload(workflowName, nodes, edges)
+    try {
+      window.localStorage.setItem('ragkit-workflow-draft', JSON.stringify(payload))
+      setWorkflowDirty(false)
+      setWorkflowHasSaved(true)
+      setWorkflowNotice('Workflow saved in this browser only. It has not been sent to the backend.')
+    } catch (error) {
+      const detail = error instanceof Error ? ` ${error.message}` : ''
+      setWorkflowNotice(`Could not save this workflow locally.${detail}`)
+    }
   }
 
   return (
@@ -256,6 +709,18 @@ function App() {
             onEdgesChange={onEdgesChange}
             onConnect={handleConnect}
             onAddNode={addWorkflowNode}
+            onUpdateNodeConfig={updateWorkflowNodeConfig}
+            workflowName={workflowName}
+            onWorkflowNameChange={(name) => {
+              setWorkflowName(name)
+              markWorkflowDirty()
+            }}
+            workflowDirty={workflowDirty}
+            workflowHasSaved={workflowHasSaved}
+            workflowNotice={workflowNotice}
+            onSave={saveWorkflow}
+            onMarkDirty={markWorkflowDirty}
+            onNotice={setWorkflowNotice}
           />
         )}
       </main>
@@ -781,76 +1246,447 @@ function formatFileSize(bytes: number): string {
   return `${(bytes / (1024 * 1024)).toFixed(1)} MB`
 }
 
-function WorkflowBuilder({
+type WorkflowBuilderProps = {
+  nodes: WorkflowNode[]
+  edges: Edge[]
+  onNodesChange: OnNodesChange<WorkflowNode>
+  onEdgesChange: OnEdgesChange<Edge>
+  onConnect: (connection: Connection) => void
+  onAddNode: (type: PipelineNodeType, position: { x: number; y: number }) => string
+  onUpdateNodeConfig: (nodeId: string, key: string, value: string | number) => void
+  workflowName: string
+  onWorkflowNameChange: (name: string) => void
+  workflowDirty: boolean
+  workflowHasSaved: boolean
+  workflowNotice: string
+  onSave: () => void
+  onMarkDirty: () => void
+  onNotice: (message: string) => void
+}
+
+function WorkflowBuilder(props: WorkflowBuilderProps) {
+  return (
+    <ReactFlowProvider>
+      <WorkflowBuilderCanvas {...props} />
+    </ReactFlowProvider>
+  )
+}
+
+function WorkflowBuilderCanvas({
   nodes,
   edges,
   onNodesChange,
   onEdgesChange,
   onConnect,
   onAddNode,
-}: {
-  nodes: Node[]
-  edges: Edge[]
-  onNodesChange: ReturnType<typeof useNodesState>[2]
-  onEdgesChange: ReturnType<typeof useEdgesState>[2]
-  onConnect: (connection: Connection) => void
-  onAddNode: () => void
-}) {
+  onUpdateNodeConfig,
+  workflowName,
+  onWorkflowNameChange,
+  workflowDirty,
+  workflowHasSaved,
+  workflowNotice,
+  onSave,
+  onMarkDirty,
+  onNotice,
+}: WorkflowBuilderProps) {
+  const { getViewport, screenToFlowPosition } = useReactFlow<WorkflowNode>()
+  const flowAreaRef = useRef<HTMLDivElement>(null)
+  const paletteDrag = useRef<{
+    type: PipelineNodeType
+    startX: number
+    startY: number
+    moved: boolean
+  } | null>(null)
+  const [selectedNodeId, setSelectedNodeId] = useState<string | null>(null)
+  const [showDebug, setShowDebug] = useState(false)
+  const [dragOver, setDragOver] = useState(false)
+  const activeNode = nodes.find((node) => node.id === selectedNodeId)
+  const payload = createPipelinePayload(workflowName, nodes, edges)
+  const workflowJSON = JSON.stringify(payload, null, 2)
+
+  function addNodeAtCenter(type: PipelineNodeType) {
+    const bounds = flowAreaRef.current?.getBoundingClientRect()
+    const viewport = getViewport()
+    const center = bounds
+      ? {
+        x: (bounds.width / 2 - viewport.x) / viewport.zoom,
+        y: (bounds.height / 2 - viewport.y) / viewport.zoom,
+      }
+      : { x: 100, y: 100 }
+
+    const nodeId = onAddNode(type, {
+      x: center.x + (nodes.length % 4) * 28,
+      y: center.y + (nodes.length % 4) * 28,
+    })
+    setSelectedNodeId(nodeId)
+    setShowDebug(false)
+  }
+
+  function handlePalettePointerMove(event: ReactPointerEvent<HTMLDivElement>) {
+    const drag = paletteDrag.current
+    if (!drag || drag.moved) return
+
+    if (Math.hypot(event.clientX - drag.startX, event.clientY - drag.startY) > 6) {
+      drag.moved = true
+    }
+
+    const bounds = flowAreaRef.current?.getBoundingClientRect()
+    const isOverCanvas = Boolean(
+      drag.moved
+      && bounds
+      && event.clientX >= bounds.left
+      && event.clientX <= bounds.right
+      && event.clientY >= bounds.top
+      && event.clientY <= bounds.bottom,
+    )
+    setDragOver((current) => current === isOverCanvas ? current : isOverCanvas)
+  }
+
+  function handlePalettePointerUp(event: ReactPointerEvent<HTMLDivElement>) {
+    const drag = paletteDrag.current
+    paletteDrag.current = null
+    setDragOver(false)
+    const bounds = flowAreaRef.current?.getBoundingClientRect()
+    if (
+      !drag?.moved
+      || !bounds
+      || event.clientX < bounds.left
+      || event.clientX > bounds.right
+      || event.clientY < bounds.top
+      || event.clientY > bounds.bottom
+    ) {
+      return
+    }
+
+    const nodeId = onAddNode(
+      drag.type,
+      screenToFlowPosition({ x: event.clientX, y: event.clientY }),
+    )
+    setSelectedNodeId(nodeId)
+    setShowDebug(false)
+  }
+
+  function handleNodesChange(changes: NodeChangeset<WorkflowNode>) {
+    onNodesChange(changes)
+    if (changes.toArray().some((change) => change.type !== 'select' && change.type !== 'dimensions')) {
+      onMarkDirty()
+    }
+  }
+
+  function handleEdgesChange(changes: EdgeChangeset<Edge>) {
+    onEdgesChange(changes)
+    if (changes.toArray().some((change) => change.type !== 'select')) onMarkDirty()
+  }
+
+  function deleteSelectedNode() {
+    if (!activeNode) return
+    onNodesChange(new NodeChangeset([{ type: 'remove', id: activeNode.id }]))
+    onEdgesChange(new EdgeChangeset(edges
+      .filter((edge) => edge.source === activeNode.id || edge.target === activeNode.id)
+      .map((edge) => ({ type: 'remove' as const, id: edge.id }))))
+    setSelectedNodeId(null)
+    onMarkDirty()
+  }
+
+  function handleTest() {
+    const issues = validateWorkflow(nodes, edges)
+    onNotice(
+      issues.length
+        ? `Local validation found issues: ${issues.join(' ')}`
+        : `Local checks passed for ${nodes.length} nodes and ${edges.length} connections. This did not run the pipeline.`,
+    )
+  }
+
+  const noticeIsError = /could not|invalid|missing node|found issues/i.test(workflowNotice)
+
   return (
     <div className="page-content workflow-page">
       <section className="workflow-header">
         <div>
           <div className="eyebrow"><span className="eyebrow-dot" /> VISUAL PIPELINE</div>
           <h1>Workflow builder</h1>
-          <p>Connect the steps that turn your sources into grounded answers.</p>
+          <p>Arrange pipeline steps, configure nodes, and validate your flow.</p>
         </div>
-        <button className="button button-primary" onClick={onAddNode} type="button">
-          <Plus size={16} />
-          Add node
-        </button>
       </section>
       <section className="canvas-card">
         <div className="canvas-toolbar">
           <div className="canvas-title">
             <span className="canvas-title-icon"><Workflow size={15} /></span>
-            <span>Untitled workflow</span>
-            <span className="draft-badge">DRAFT</span>
+            <label className="visually-hidden" htmlFor="workflow-name">Workflow name</label>
+            <input
+              id="workflow-name"
+              className="workflow-name-input"
+              onChange={(event) => onWorkflowNameChange(event.currentTarget.value)}
+              value={workflowName}
+            />
+            <span className="draft-badge">{workflowDirty ? 'UNSAVED' : 'DRAFT'}</span>
           </div>
           <div className="canvas-actions">
-            <span className="canvas-save-state"><span className="status-dot" /> All changes saved</span>
+            <span className="canvas-save-state">
+              <span className={`status-dot ${workflowDirty ? 'status-dot-dirty' : ''}`} />
+              {workflowDirty ? 'Unsaved changes' : workflowHasSaved ? 'Saved locally' : 'Example workflow'}
+            </span>
+            <button className="button button-secondary button-small" onClick={onSave} type="button">
+              <Save size={14} />
+              Save
+            </button>
+            <button className="button button-secondary button-small" onClick={handleTest} type="button">
+              <FlaskConical size={14} />
+              Test
+            </button>
             <button
-              className="button button-primary button-small"
-              disabled
-              title="Workflow execution will be available when the backend is connected."
+              className={`button button-secondary button-small ${showDebug ? 'debug-button-active' : ''}`}
+              aria-pressed={showDebug}
+              onClick={() => setShowDebug((current) => !current)}
               type="button"
             >
-              <Sparkles size={14} />
-              Run workflow
+              <Bug size={14} />
+              Debug
+            </button>
+            <button
+              className="button button-primary button-small"
+              onClick={() => onNotice('Run is unavailable until the backend executor is connected. No run was started.')}
+              title="Execution is not connected yet. No request will be sent."
+              type="button"
+            >
+              <Play size={14} />
+              Run
             </button>
           </div>
         </div>
-        <div className="flow-area">
-          <ReactFlow
-            nodes={nodes}
-            edges={edges}
-            onNodesChange={onNodesChange}
-            onEdgesChange={onEdgesChange}
-            onConnect={onConnect}
-            fitView
-            fitViewOptions={{ padding: 0.3 }}
+        {workflowNotice && (
+          <div
+            className={`workflow-feedback ${noticeIsError ? 'workflow-feedback-error' : ''}`}
+            role={noticeIsError ? 'alert' : 'status'}
           >
-            <Background color="var(--flow-dot)" gap={22} size={1} />
-            <Controls />
-            <MiniMap
-              pannable
-              zoomable
-              nodeColor="var(--flow-minimap-node)"
-              maskColor="var(--flow-minimap-mask)"
-            />
-          </ReactFlow>
-          <div className="canvas-hint">Drag nodes to arrange · Connect handles to build your flow</div>
+            {noticeIsError ? <AlertCircle size={15} /> : <CheckCircle2 size={15} />}
+            <span>{workflowNotice}</span>
+            <button
+              aria-label="Dismiss workflow message"
+              className="workflow-feedback-dismiss"
+              onClick={() => onNotice('')}
+              type="button"
+            >
+              <X size={14} />
+            </button>
+          </div>
+        )}
+        <div
+          className="workflow-editor-grid"
+          onPointerCancel={() => {
+            paletteDrag.current = null
+          }}
+          onPointerMove={handlePalettePointerMove}
+          onPointerUp={handlePalettePointerUp}
+        >
+          <aside className="node-library" aria-label="Node library">
+            <div className="editor-panel-heading">
+              <div>
+                <h2>Node library</h2>
+                <p>Drag a step onto the canvas</p>
+              </div>
+              <span className="node-count">{nodeCatalog.length}</span>
+            </div>
+            <div className="node-library-list">
+              {nodeCategories.map((category) => (
+                <section className="node-category" key={category}>
+                  <h3>{category}</h3>
+                  {nodeCatalog
+                    .filter((definition) => definition.category === category)
+                    .map((definition) => {
+                      const Icon = definition.icon
+                      return (
+                        <button
+                          className="node-library-item"
+                          key={definition.type}
+                          onClick={() => addNodeAtCenter(definition.type)}
+                          onPointerDown={(event) => {
+                            if (event.pointerType !== 'mouse' || event.button !== 0) return
+                            paletteDrag.current = {
+                              type: definition.type,
+                              startX: event.clientX,
+                              startY: event.clientY,
+                              moved: false,
+                            }
+                          }}
+                          title={`${definition.description} Click to add or drag onto the canvas.`}
+                          type="button"
+                        >
+                          <span className="node-library-icon"><Icon size={15} /></span>
+                          <span className="node-library-copy">
+                            <span>{definition.label}</span>
+                            <small>{definition.description}</small>
+                          </span>
+                          <Plus size={13} className="node-library-add" />
+                        </button>
+                      )
+                    })}
+                </section>
+              ))}
+            </div>
+          </aside>
+
+          <div
+            className={`flow-area ${dragOver ? 'flow-area-drag-over' : ''}`}
+            ref={flowAreaRef}
+          >
+            <ReactFlow
+              nodes={nodes}
+              edges={edges}
+              nodeTypes={workflowNodeTypes}
+              onNodesChange={handleNodesChange}
+              onEdgesChange={handleEdgesChange}
+              onConnect={onConnect}
+              isValidConnection={(connection) => connection.source !== connection.target}
+              onNodeClick={(_, node) => {
+                setSelectedNodeId(node.id)
+                setShowDebug(false)
+              }}
+              onPaneClick={() => setSelectedNodeId(null)}
+              deleteKeyCode={['Backspace', 'Delete']}
+              minZoom={0.25}
+              fitView
+              fitViewOptions={{ padding: 0.2 }}
+            >
+              <Background color="var(--flow-dot)" gap={22} size={1} />
+              <Controls />
+              <MiniMap
+                pannable
+                zoomable
+                nodeColor="var(--flow-minimap-node)"
+                maskColor="var(--flow-minimap-mask)"
+              />
+            </ReactFlow>
+            <div className="canvas-hint">Drag nodes to arrange · Connect handles · Select a node to configure · Delete removes selection</div>
+          </div>
+
+          <aside className="node-inspector" aria-label={showDebug ? 'Workflow debug view' : 'Node configuration'}>
+            {showDebug ? (
+              <div className="debug-view">
+                <div className="editor-panel-heading">
+                  <div>
+                    <h2>Workflow JSON</h2>
+                    <p>Pipeline schema preview</p>
+                  </div>
+                  <span className="sample-chip">LOCAL</span>
+                </div>
+                <pre>{workflowJSON}</pre>
+                <p className="inspector-footnote">This preview follows the shared pipeline shape. It has not been submitted to the backend.</p>
+              </div>
+            ) : activeNode ? (
+              <NodeConfiguration
+                node={activeNode}
+                onDelete={deleteSelectedNode}
+                onUpdate={onUpdateNodeConfig}
+              />
+            ) : (
+              <div className="inspector-empty">
+                <span className="inspector-empty-icon"><Settings size={17} /></span>
+                <h2>Configure a node</h2>
+                <p>Select a node on the canvas to edit its settings. You can also delete it from here.</p>
+                <div className="inspector-summary">
+                  <span>Nodes <strong>{nodes.length}</strong></span>
+                  <span>Connections <strong>{edges.length}</strong></span>
+                </div>
+              </div>
+            )}
+          </aside>
         </div>
       </section>
+    </div>
+  )
+}
+
+function PipelineCanvasNode({ data, selected }: NodeProps<WorkflowNode>) {
+  const definition = getNodeDefinition(data.pipelineType)
+  const Icon = definition.icon
+
+  return (
+    <div className={`pipeline-node-card ${selected ? 'pipeline-node-selected' : ''}`}>
+      <Handle className="pipeline-node-handle" type="target" position={Position.Left} />
+      <span className="pipeline-node-icon"><Icon size={15} /></span>
+      <span className="pipeline-node-copy">
+        <strong>{data.label}</strong>
+        <small>{definition.category}</small>
+      </span>
+      <Handle className="pipeline-node-handle" type="source" position={Position.Right} />
+    </div>
+  )
+}
+
+const workflowNodeTypes = { pipeline: PipelineCanvasNode }
+
+function NodeConfiguration({
+  node,
+  onDelete,
+  onUpdate,
+}: {
+  node: WorkflowNode
+  onDelete: () => void
+  onUpdate: (nodeId: string, key: string, value: string | number) => void
+}) {
+  const definition = getNodeDefinition(node.data.pipelineType)
+  const Icon = definition.icon
+
+  return (
+    <div className="node-configuration">
+      <div className="editor-panel-heading">
+        <div>
+          <h2>Node settings</h2>
+          <p>Configure this workflow step</p>
+        </div>
+      </div>
+      <div className="selected-node-heading">
+        <span className="node-library-icon"><Icon size={16} /></span>
+        <span>
+          <strong>{definition.label}</strong>
+          <small>{definition.type}</small>
+        </span>
+      </div>
+      <p className="node-description">{definition.description}</p>
+      <div className="config-fields">
+        {definition.fields.map((field) => {
+          const value = node.data.config[field.key] ?? field.defaultValue
+          return (
+            <label className="config-field" key={field.key}>
+              <span>{field.label}</span>
+              {field.type === 'textarea' ? (
+                <textarea
+                  onChange={(event) => onUpdate(node.id, field.key, event.currentTarget.value)}
+                  rows={5}
+                  value={String(value)}
+                />
+              ) : field.type === 'select' ? (
+                <select
+                  onChange={(event) => onUpdate(node.id, field.key, event.currentTarget.value)}
+                  value={String(value)}
+                >
+                  {field.options?.map((option) => <option key={option} value={option}>{option}</option>)}
+                </select>
+              ) : (
+                <input
+                  max={field.max}
+                  min={field.min}
+                  onChange={(event) => {
+                    const inputValue = event.currentTarget.value
+                    onUpdate(node.id, field.key, field.type === 'number' && inputValue !== ''
+                      ? Number(inputValue)
+                      : inputValue)
+                  }}
+                  placeholder={field.type === 'text' ? 'Enter a value' : undefined}
+                  type={field.type === 'number' ? 'number' : 'text'}
+                  value={String(value)}
+                />
+              )}
+              {field.description && <small>{field.description}</small>}
+            </label>
+          )
+        })}
+      </div>
+      <button className="button button-danger button-small" onClick={onDelete} type="button">
+        <Trash2 size={14} />
+        Delete node
+      </button>
     </div>
   )
 }
