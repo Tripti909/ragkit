@@ -42,16 +42,20 @@ import {
   CircleHelp,
   Clock3,
   Command,
+  Copy,
   Database,
+  Eye,
   FileInput,
   FileText,
   FlaskConical,
+  FolderOpen,
   GitBranch,
   LayoutDashboard,
   Loader2,
   MessageSquare,
   Moon,
   MoreHorizontal,
+  Pencil,
   Play,
   PanelBottom,
   Plus,
@@ -73,7 +77,30 @@ import '@xyflow/react/dist/style.css'
 import './App.css'
 
 type Theme = 'dark' | 'light'
-type Page = 'overview' | 'knowledge' | 'workflows' | 'playground'
+type Page = 'overview' | 'projects' | 'knowledge' | 'workflows' | 'playground'
+type ProjectStatus = 'ready' | 'draft'
+type WorkspaceProject = {
+  id: string
+  name: string
+  description: string
+  documentCount: number
+  runsThisWeek: number
+  updatedLabel: string
+  status: ProjectStatus
+}
+type ProjectDialogState =
+  | { kind: 'create' }
+  | { kind: 'rename'; project: WorkspaceProject }
+  | { kind: 'delete'; project: WorkspaceProject }
+  | null
+type SampleDashboardRun = {
+  id: string
+  projectName: string
+  query: string
+  status: 'completed' | 'failed'
+  duration: string
+  time: string
+}
 type PipelineNodeType =
   | 'document_loader'
   | 'text_splitter'
@@ -145,9 +172,103 @@ type SavedWorkflow = {
 
 const pageTitles: Record<Page, string> = {
   overview: 'Overview',
+  projects: 'Projects',
   knowledge: 'Knowledge base',
   workflows: 'Workflow builder',
   playground: 'Chat playground',
+}
+
+const sampleWorkspaceProjects: WorkspaceProject[] = [
+  {
+    id: 'sample-rag-support',
+    name: 'RAG support assistant',
+    description: 'Answers grounded in the employee handbook and company policies.',
+    documentCount: 3,
+    runsThisWeek: 18,
+    updatedLabel: '12 minutes ago',
+    status: 'ready',
+  },
+  {
+    id: 'sample-product-guide',
+    name: 'Product guide copilot',
+    description: 'A searchable assistant for product and troubleshooting guides.',
+    documentCount: 5,
+    runsThisWeek: 7,
+    updatedLabel: '2 hours ago',
+    status: 'ready',
+  },
+  {
+    id: 'sample-policy-qa',
+    name: 'Policy Q&A',
+    description: 'A draft workspace for internal benefits and policy documents.',
+    documentCount: 2,
+    runsThisWeek: 0,
+    updatedLabel: 'Yesterday',
+    status: 'draft',
+  },
+]
+
+const sampleDashboardRuns: SampleDashboardRun[] = [
+  {
+    id: 'sample-run-1',
+    projectName: 'RAG support assistant',
+    query: 'How many vacation days do full-time employees receive?',
+    status: 'completed',
+    duration: '4.70 s',
+    time: '12 min ago',
+  },
+  {
+    id: 'sample-run-2',
+    projectName: 'Product guide copilot',
+    query: 'How do I reset the device?',
+    status: 'failed',
+    duration: '2.40 s',
+    time: '1 hr ago',
+  },
+  {
+    id: 'sample-run-3',
+    projectName: 'RAG support assistant',
+    query: 'Are public holidays counted as vacation?',
+    status: 'completed',
+    duration: '3.18 s',
+    time: 'Yesterday',
+  },
+]
+
+function isWorkspaceProject(value: unknown): value is WorkspaceProject {
+  return isRecord(value)
+    && typeof value.id === 'string'
+    && typeof value.name === 'string'
+    && typeof value.description === 'string'
+    && typeof value.documentCount === 'number'
+    && Number.isFinite(value.documentCount)
+    && typeof value.runsThisWeek === 'number'
+    && Number.isFinite(value.runsThisWeek)
+    && typeof value.updatedLabel === 'string'
+    && (value.status === 'ready' || value.status === 'draft')
+}
+
+function readWorkspaceProjects(): { projects: WorkspaceProject[]; notice: string } {
+  try {
+    const storedProjects = window.localStorage.getItem('ragkit-projects')
+    if (!storedProjects) return { projects: sampleWorkspaceProjects, notice: '' }
+
+    const parsed: unknown = JSON.parse(storedProjects)
+    if (!Array.isArray(parsed) || !parsed.every(isWorkspaceProject)) {
+      return {
+        projects: sampleWorkspaceProjects,
+        notice: 'Saved project data is invalid. Example projects are shown instead.',
+      }
+    }
+
+    return { projects: parsed, notice: '' }
+  } catch (error) {
+    const detail = error instanceof Error ? ` ${error.message}` : ''
+    return {
+      projects: sampleWorkspaceProjects,
+      notice: `Could not read locally saved projects.${detail} Example projects are shown instead.`,
+    }
+  }
 }
 
 const nodeCatalog: PipelineNodeDefinition[] = [
@@ -580,6 +701,10 @@ function readSavedTheme(): Theme {
 function App() {
   const [theme, setTheme] = useState<Theme>(readSavedTheme)
   const [page, setPage] = useState<Page>('overview')
+  const [restoredProjects] = useState(readWorkspaceProjects)
+  const [projects, setProjects] = useState(restoredProjects.projects)
+  const [projectNotice, setProjectNotice] = useState(restoredProjects.notice)
+  const [projectDialog, setProjectDialog] = useState<ProjectDialogState>(null)
   const [restoredWorkflow] = useState(readWorkflowDraft)
   const [nodes, setNodes, onNodesChange] = useNodesState<WorkflowNode>(restoredWorkflow.nodes)
   const [edges, setEdges, onEdgesChange] = useEdgesState(restoredWorkflow.edges)
@@ -587,6 +712,75 @@ function App() {
   const [workflowDirty, setWorkflowDirty] = useState(false)
   const [workflowHasSaved, setWorkflowHasSaved] = useState(restoredWorkflow.saved)
   const [workflowNotice, setWorkflowNotice] = useState(restoredWorkflow.notice)
+
+  function persistProjects(nextProjects: WorkspaceProject[], action: string) {
+    setProjects(nextProjects)
+    try {
+      window.localStorage.setItem('ragkit-projects', JSON.stringify(nextProjects))
+      setProjectNotice(`${action} Saved in this browser only.`)
+    } catch (error) {
+      const detail = error instanceof Error ? ` ${error.message}` : ''
+      setProjectNotice(`${action} Could not persist this change locally.${detail}`)
+    }
+  }
+
+  function createProject(name: string) {
+    const project: WorkspaceProject = {
+      id: `project-${Date.now()}`,
+      name,
+      description: 'A new local project, ready to configure.',
+      documentCount: 0,
+      runsThisWeek: 0,
+      updatedLabel: 'Just now',
+      status: 'draft',
+    }
+    persistProjects([project, ...projects], `Created "${name}".`)
+    setProjectDialog(null)
+  }
+
+  function renameProject(projectId: string, name: string) {
+    persistProjects(
+      projects.map((project) =>
+        project.id === projectId
+          ? { ...project, name, updatedLabel: 'Just now' }
+          : project,
+      ),
+      `Renamed project to "${name}".`,
+    )
+    setProjectDialog(null)
+  }
+
+  function duplicateProject(project: WorkspaceProject) {
+    const duplicate: WorkspaceProject = {
+      ...project,
+      id: `project-${Date.now()}`,
+      name: `Copy of ${project.name}`,
+      runsThisWeek: 0,
+      updatedLabel: 'Just now',
+      status: 'draft',
+    }
+    persistProjects([duplicate, ...projects], `Duplicated "${project.name}".`)
+  }
+
+  function deleteProject(projectId: string) {
+    const project = projects.find((item) => item.id === projectId)
+    if (!project) return
+    persistProjects(
+      projects.filter((item) => item.id !== projectId),
+      `Deleted "${project.name}".`,
+    )
+    setProjectDialog(null)
+  }
+
+  function openProjectInBuilder(project: WorkspaceProject) {
+    setWorkflowName(project.name)
+    setWorkflowDirty(true)
+    setWorkflowHasSaved(false)
+    setWorkflowNotice(
+      'Project-specific workflows are not connected yet. The shared local example canvas is open.',
+    )
+    setPage('workflows')
+  }
 
   function toggleTheme() {
     const nextTheme = theme === 'dark' ? 'light' : 'dark'
@@ -687,6 +881,16 @@ function App() {
             <span>Overview</span>
           </button>
           <button
+            className={`nav-item ${page === 'projects' ? 'active' : ''}`}
+            onClick={() => setPage('projects')}
+            type="button"
+            aria-label="Projects"
+          >
+            <FolderOpen size={17} />
+            <span>Projects</span>
+            <span className="nav-count">{projects.length}</span>
+          </button>
+          <button
             className={`nav-item ${page === 'workflows' ? 'active' : ''}`}
             onClick={() => setPage('workflows')}
             type="button"
@@ -694,7 +898,6 @@ function App() {
           >
             <Workflow size={17} />
             <span>Workflow builder</span>
-            <span className="nav-count">1</span>
           </button>
           <button
             className={`nav-item ${page === 'playground' ? 'active' : ''}`}
@@ -777,7 +980,25 @@ function App() {
         </header>
 
         {page === 'overview' ? (
-          <Dashboard onOpenWorkflow={() => setPage('workflows')} />
+          <Dashboard
+            projects={projects}
+            runs={sampleDashboardRuns}
+            notice={projectNotice}
+            onCreateProject={() => setProjectDialog({ kind: 'create' })}
+            onManageProjects={() => setPage('projects')}
+            onOpenProject={openProjectInBuilder}
+            onOpenWorkflow={() => setPage('workflows')}
+          />
+        ) : page === 'projects' ? (
+          <ProjectsPage
+            projects={projects}
+            notice={projectNotice}
+            onCreate={() => setProjectDialog({ kind: 'create' })}
+            onRename={(project) => setProjectDialog({ kind: 'rename', project })}
+            onDuplicate={duplicateProject}
+            onDelete={(project) => setProjectDialog({ kind: 'delete', project })}
+            onOpen={openProjectInBuilder}
+          />
         ) : page === 'knowledge' ? (
           <KnowledgeBase />
         ) : page === 'playground' ? (
@@ -804,12 +1025,38 @@ function App() {
             onNotice={setWorkflowNotice}
           />
         )}
+        <ProjectDialog
+          key={projectDialog
+            ? `${projectDialog.kind}-${projectDialog.kind === 'create' ? 'new' : projectDialog.project.id}`
+            : 'closed'}
+          dialog={projectDialog}
+          onClose={() => setProjectDialog(null)}
+          onSave={createProject}
+          onRename={renameProject}
+          onDelete={deleteProject}
+        />
       </main>
     </div>
   )
 }
 
-function Dashboard({ onOpenWorkflow }: { onOpenWorkflow: () => void }) {
+function Dashboard({
+  projects,
+  runs,
+  notice,
+  onCreateProject,
+  onManageProjects,
+  onOpenProject,
+  onOpenWorkflow,
+}: {
+  projects: WorkspaceProject[]
+  runs: SampleDashboardRun[]
+  notice: string
+  onCreateProject: () => void
+  onManageProjects: () => void
+  onOpenProject: (project: WorkspaceProject) => void
+  onOpenWorkflow: () => void
+}) {
   return (
     <div className="page-content dashboard-page">
       <section className="page-heading">
@@ -818,11 +1065,13 @@ function Dashboard({ onOpenWorkflow }: { onOpenWorkflow: () => void }) {
           <h1>Your knowledge, made useful.</h1>
           <p>Build grounded AI experiences from the knowledge you trust.</p>
         </div>
-        <button className="button button-primary" onClick={onOpenWorkflow} type="button">
+        <button className="button button-primary" onClick={onCreateProject} type="button">
           <Plus size={16} />
-          New workflow
+          New project
         </button>
       </section>
+
+      {notice && <div className="project-notice" role="status">{notice}</div>}
 
       <section className="welcome-card">
         <div className="welcome-copy">
@@ -857,59 +1106,114 @@ function Dashboard({ onOpenWorkflow }: { onOpenWorkflow: () => void }) {
       <section className="section-heading">
         <div>
           <h2>Your workspace</h2>
-          <p>A quick look at what you’ve built so far.</p>
+          <p>Recent project activity and workspace metrics.</p>
         </div>
-        <button className="text-button" type="button" onClick={onOpenWorkflow}>
-          View workflows <ArrowRight size={14} />
-        </button>
+        <div className="dashboard-heading-actions">
+          <span className="sample-chip">SAMPLE METRICS</span>
+          <button className="text-button" type="button" onClick={onManageProjects}>
+            Manage projects <ArrowRight size={14} />
+          </button>
+        </div>
       </section>
 
       <section className="stats-grid" aria-label="Workspace overview">
         <StatCard
-          icon={<Workflow size={17} />}
-          label="Workflows"
-          value="0"
-          detail="Create your first pipeline"
+          icon={<FolderOpen size={17} />}
+          label="Projects"
+          value={String(projects.length)}
+          detail="Local project records"
           accent="violet"
         />
         <StatCard
           icon={<BookOpen size={17} />}
-          label="Knowledge sources"
-          value="0"
-          detail="Connect documents and data"
+          label="Documents"
+          value={String(sampleDocuments.length)}
+          detail="Example knowledge base"
           accent="blue"
         />
         <StatCard
           icon={<GitBranch size={17} />}
           label="Runs this week"
-          value="0"
-          detail="Your execution history"
+          value={String(runs.length)}
+          detail="Illustrative run history"
           accent="green"
         />
       </section>
 
-      <section className="recent-section">
-        <div className="recent-heading">
-          <div>
-            <h2>Recent workflows</h2>
-            <p>Your latest pipelines will show up here.</p>
+      <div className="dashboard-recent-grid">
+        <section className="recent-section">
+          <div className="recent-heading">
+            <div>
+              <h2>Recent projects</h2>
+              <p>Your latest local project activity.</p>
+            </div>
+            <button className="text-button" type="button" onClick={onManageProjects}>
+              View all <ArrowRight size={14} />
+            </button>
           </div>
-          <button className="icon-button" type="button" aria-label="More workflow options">
-            <MoreHorizontal size={18} />
-          </button>
-        </div>
-        <div className="empty-workflows">
-          <div className="empty-icon"><Workflow size={20} /></div>
-          <h3>No workflows yet</h3>
-          <p>Start with a visual pipeline and shape how your AI works.</p>
-          <button className="button button-secondary" onClick={onOpenWorkflow} type="button">
-            Create a workflow <ArrowRight size={15} />
-          </button>
-        </div>
-      </section>
+          {projects.length > 0 ? (
+            <div className="recent-project-list">
+              {projects.slice(0, 3).map((project) => (
+                <button
+                  className="recent-project-row"
+                  key={project.id}
+                  onClick={() => onOpenProject(project)}
+                  type="button"
+                >
+                  <span className="recent-project-icon"><FolderOpen size={16} /></span>
+                  <span className="recent-project-copy">
+                    <strong>{project.name}</strong>
+                    <small>{project.documentCount} documents · Updated {project.updatedLabel}</small>
+                  </span>
+                  <span className={`project-status ${project.status}`}>
+                    {project.status === 'ready' ? 'Ready' : 'Draft'}
+                  </span>
+                  <ArrowRight className="recent-project-arrow" size={14} />
+                </button>
+              ))}
+            </div>
+          ) : (
+            <div className="empty-workflows compact-empty">
+              <div className="empty-icon"><FolderOpen size={20} /></div>
+              <h3>No projects yet</h3>
+              <p>Create a project to organize your knowledge workflows.</p>
+              <button className="button button-secondary" onClick={onCreateProject} type="button">
+                Create a project <ArrowRight size={15} />
+              </button>
+            </div>
+          )}
+        </section>
+
+        <section className="recent-section recent-runs-section">
+          <div className="recent-heading">
+            <div>
+              <h2>Recent runs</h2>
+              <p>Example execution history.</p>
+            </div>
+            <span className="sample-chip">SAMPLE</span>
+          </div>
+          <ul className="recent-run-list">
+            {runs.map((run) => (
+              <li className="recent-run-row" key={run.id}>
+                <span className={`recent-run-icon ${run.status}`}>
+                  {run.status === 'completed' ? <CheckCircle2 size={15} /> : <AlertCircle size={15} />}
+                </span>
+                <span className="recent-run-copy">
+                  <strong>{run.projectName}</strong>
+                  <small>{run.query}</small>
+                </span>
+                <span className="recent-run-meta">
+                  <strong className={run.status}>{run.duration}</strong>
+                  <small>{run.time}</small>
+                </span>
+              </li>
+            ))}
+          </ul>
+        </section>
+      </div>
 
       <footer className="dashboard-footer">
-        <span><span className="status-dot" /> Workspace initialized</span>
+        <span><span className="status-dot" /> Project data is stored in this browser only.</span>
         <span>ragKit workspace</span>
       </footer>
     </div>
@@ -940,29 +1244,265 @@ function StatCard({
   )
 }
 
-type SampleProcessingState = {
+function ProjectsPage({
+  projects,
+  notice,
+  onCreate,
+  onRename,
+  onDuplicate,
+  onDelete,
+  onOpen,
+}: {
+  projects: WorkspaceProject[]
+  notice: string
+  onCreate: () => void
+  onRename: (project: WorkspaceProject) => void
+  onDuplicate: (project: WorkspaceProject) => void
+  onDelete: (project: WorkspaceProject) => void
+  onOpen: (project: WorkspaceProject) => void
+}) {
+  return (
+    <div className="page-content projects-page">
+      <section className="page-heading">
+        <div>
+          <div className="eyebrow"><span className="eyebrow-dot" /> WORKSPACE</div>
+          <h1>Projects</h1>
+          <p>Organize your retrieval workflows and knowledge sources.</p>
+        </div>
+        <button className="button button-primary" onClick={onCreate} type="button">
+          <Plus size={16} />
+          New project
+        </button>
+      </section>
+
+      <div className="preview-notice" role="note">
+        <AlertCircle size={16} />
+        <span>
+          Project actions are saved in this browser only. Backend project APIs are not connected;
+          opening a project uses the shared example workflow canvas.
+        </span>
+      </div>
+
+      {notice && <div className="project-notice" role="status">{notice}</div>}
+
+      {projects.length > 0 ? (
+        <section className="projects-grid" aria-label="Projects">
+          {projects.map((project) => (
+            <article className="project-card" key={project.id}>
+              <div className="project-card-heading">
+                <span className="project-card-icon"><FolderOpen size={17} /></span>
+                <span className={`project-status ${project.status}`}>
+                  {project.status === 'ready' ? 'Ready' : 'Draft'}
+                </span>
+              </div>
+              <h2>{project.name}</h2>
+              <p>{project.description}</p>
+              <div className="project-card-stats">
+                <span><FileText size={13} /> {project.documentCount} documents</span>
+                <span><GitBranch size={13} /> {project.runsThisWeek} runs this week</span>
+              </div>
+              <div className="project-card-updated">Updated {project.updatedLabel}</div>
+              <div className="project-card-actions">
+                <button
+                  className="button button-secondary project-open-button"
+                  onClick={() => onOpen(project)}
+                  type="button"
+                >
+                  Open workflow <ArrowRight size={14} />
+                </button>
+                <button
+                  className="icon-button"
+                  aria-label={`Rename ${project.name}`}
+                  onClick={() => onRename(project)}
+                  title="Rename project"
+                  type="button"
+                >
+                  <Pencil size={15} />
+                </button>
+                <button
+                  className="icon-button"
+                  aria-label={`Duplicate ${project.name}`}
+                  onClick={() => onDuplicate(project)}
+                  title="Duplicate project"
+                  type="button"
+                >
+                  <Copy size={15} />
+                </button>
+                <button
+                  className="icon-button project-delete-button"
+                  aria-label={`Delete ${project.name}`}
+                  onClick={() => onDelete(project)}
+                  title="Delete project"
+                  type="button"
+                >
+                  <Trash2 size={15} />
+                </button>
+              </div>
+            </article>
+          ))}
+        </section>
+      ) : (
+        <section className="project-empty-state">
+          <span className="empty-icon"><FolderOpen size={20} /></span>
+          <h2>No projects yet</h2>
+          <p>Create a project to start organizing workflows and documents.</p>
+          <button className="button button-primary" onClick={onCreate} type="button">
+            <Plus size={15} /> Create a project
+          </button>
+        </section>
+      )}
+    </div>
+  )
+}
+
+function ProjectDialog({
+  dialog,
+  onClose,
+  onSave,
+  onRename,
+  onDelete,
+}: {
+  dialog: ProjectDialogState
+  onClose: () => void
+  onSave: (name: string) => void
+  onRename: (projectId: string, name: string) => void
+  onDelete: (projectId: string) => void
+}) {
+  const [name, setName] = useState(() =>
+    dialog?.kind === 'rename' ? dialog.project.name : '',
+  )
+
+  if (!dialog) return null
+
+  const activeDialog = dialog
+  const isDelete = activeDialog.kind === 'delete'
+  const title = activeDialog.kind === 'create'
+    ? 'Create project'
+    : activeDialog.kind === 'rename'
+      ? 'Rename project'
+      : 'Delete project?'
+
+  function submitProjectName(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault()
+    const trimmedName = name.trim()
+    if (!trimmedName || isDelete) return
+    if (activeDialog.kind === 'rename') {
+      onRename(activeDialog.project.id, trimmedName)
+    } else {
+      onSave(trimmedName)
+    }
+  }
+
+  return (
+    <div
+      className="modal-backdrop"
+      onMouseDown={(event) => {
+        if (event.target === event.currentTarget) onClose()
+      }}
+    >
+      <section
+        aria-labelledby="project-dialog-title"
+        aria-modal="true"
+        className="project-dialog"
+        role="dialog"
+      >
+        <div className="project-dialog-header">
+          <h2 id="project-dialog-title">{title}</h2>
+          <button className="icon-button" aria-label="Close dialog" onClick={onClose} type="button">
+            <X size={16} />
+          </button>
+        </div>
+        {isDelete ? (
+          <>
+            <p>
+              Delete <strong>{activeDialog.kind === 'delete' ? activeDialog.project.name : ''}</strong> from this browser's project list?
+              This does not delete any server data.
+            </p>
+            <div className="project-dialog-actions">
+              <button className="button button-secondary" onClick={onClose} type="button">Cancel</button>
+              <button
+                className="button button-danger"
+                onClick={() => {
+                  if (activeDialog.kind === 'delete') onDelete(activeDialog.project.id)
+                }}
+                type="button"
+              >
+                <Trash2 size={14} /> Delete project
+              </button>
+            </div>
+          </>
+        ) : (
+          <form onSubmit={submitProjectName}>
+            <label className="project-name-field" htmlFor="project-name">
+              Project name
+              <input
+                autoFocus
+                id="project-name"
+                maxLength={70}
+                onChange={(event) => setName(event.currentTarget.value)}
+                placeholder="e.g. Support knowledge assistant"
+                required
+                value={name}
+              />
+            </label>
+            <p className="project-dialog-note">This project will be saved locally in this browser.</p>
+            <div className="project-dialog-actions">
+              <button className="button button-secondary" onClick={onClose} type="button">Cancel</button>
+              <button className="button button-primary" disabled={!name.trim()} type="submit">
+                {activeDialog.kind === 'create' ? 'Create project' : 'Save name'}
+              </button>
+            </div>
+          </form>
+        )}
+      </section>
+    </div>
+  )
+}
+
+type SampleDocument = {
+  id: string
   fileName: string
   state: 'processing' | 'indexed' | 'failed'
   description: string
   progress?: number
+  pageCount?: number
+  chunkCount?: number
+  updatedLabel: string
+  preview: string
+  highlight: string
 }
 
-const sampleProcessingStates: SampleProcessingState[] = [
+const sampleDocuments: SampleDocument[] = [
   {
+    id: 'employee-handbook',
     fileName: 'Employee handbook.pdf',
-    state: 'processing',
-    description: 'Splitting content into searchable chunks',
-    progress: 68,
-  },
-  {
-    fileName: 'Product guide.pdf',
     state: 'indexed',
     description: 'Ready to use in a chat workflow',
+    pageCount: 18,
+    chunkCount: 126,
+    updatedLabel: '12 minutes ago',
+    preview: 'Full-time employees receive 20 paid vacation days each year, excluding public holidays. Vacation requests should be submitted to a manager in advance.',
+    highlight: '20 paid vacation days',
   },
   {
+    id: 'product-guide',
+    fileName: 'Product guide.pdf',
+    state: 'processing',
+    description: 'Extracting pages and preparing searchable chunks',
+    progress: 68,
+    pageCount: 24,
+    updatedLabel: 'Processing now',
+    preview: 'Preview becomes available after indexing is complete.',
+    highlight: '',
+  },
+  {
+    id: 'benefits-overview',
     fileName: 'Benefits overview.pdf',
     state: 'failed',
     description: 'Example parsing error — retry after backend integration',
+    updatedLabel: 'Yesterday',
+    preview: 'The document preview is unavailable because the sample parse failed.',
+    highlight: '',
   },
 ]
 
@@ -1054,11 +1594,61 @@ function HighlightedPassage({ text, highlight }: { text: string; highlight: stri
   )
 }
 
+function DocumentPreviewDialog({
+  document: item,
+  onClose,
+}: {
+  document: SampleDocument
+  onClose: () => void
+}) {
+  return (
+    <div
+      className="modal-backdrop"
+      onMouseDown={(event) => {
+        if (event.target === event.currentTarget) onClose()
+      }}
+    >
+      <section
+        aria-labelledby="document-preview-title"
+        aria-modal="true"
+        className="document-preview-dialog"
+        role="dialog"
+      >
+        <div className="project-dialog-header">
+          <div className="document-preview-title">
+            <span className="file-type-icon"><FileText size={17} /></span>
+            <div>
+              <h2 id="document-preview-title">{item.fileName}</h2>
+              <p>Example source preview · page 12</p>
+            </div>
+          </div>
+          <button className="icon-button" aria-label="Close preview" onClick={onClose} type="button">
+            <X size={16} />
+          </button>
+        </div>
+        <div className="document-preview-metadata">
+          <span><BookOpen size={14} /> {item.pageCount} pages</span>
+          <span><Database size={14} /> {item.chunkCount} chunks</span>
+          <span className="processing-badge indexed"><CheckCircle2 size={13} /> Indexed</span>
+        </div>
+        <div className="document-preview-page">
+          <div className="document-preview-page-label">PAGE 12 · PAID TIME OFF</div>
+          <p><HighlightedPassage text={item.preview} highlight={item.highlight} /></p>
+        </div>
+        <p className="document-preview-disclaimer">
+          This is illustrative sample text, not extracted from an uploaded file.
+        </p>
+      </section>
+    </div>
+  )
+}
+
 function KnowledgeBase() {
   const fileInput = useRef<HTMLInputElement | null>(null)
   const [selectedFiles, setSelectedFiles] = useState<File[]>([])
   const [uploadError, setUploadError] = useState<string | null>(null)
   const [isDragging, setIsDragging] = useState(false)
+  const [previewDocument, setPreviewDocument] = useState<SampleDocument | null>(null)
 
   function addFiles(files: FileList | File[]) {
     const incomingFiles = Array.from(files)
@@ -1190,79 +1780,73 @@ function KnowledgeBase() {
         </section>
       )}
 
-      <section className="empty-documents">
-        <div className="empty-icon"><BookOpen size={20} /></div>
-        <h2>No indexed documents yet</h2>
-        <p>
-          {selectedFiles.length > 0
-            ? 'Your selected files are local previews. They will appear here after upload is connected.'
-            : 'Add a PDF to start building your knowledge base.'}
-        </p>
-        {selectedFiles.length === 0 && (
-          <button
-            className="button button-secondary"
-            onClick={() => fileInput.current?.click()}
-            type="button"
-          >
-            Choose a PDF <ArrowRight size={15} />
-          </button>
-        )}
-      </section>
-
-      <section className="processing-preview">
+      <section className="document-library">
         <div className="list-heading">
           <div>
-            <h2>Processing status</h2>
-            <p>Example states for the document processing flow.</p>
+            <h2>Documents</h2>
+            <p>Example document states and content metrics.</p>
           </div>
           <span className="sample-chip">SAMPLE DATA</span>
         </div>
-        <div className="processing-grid">
-          {sampleProcessingStates.map((item) => (
-            <ProcessingStatusCard item={item} key={item.fileName} />
+        <div className="document-list" role="list">
+          {sampleDocuments.map((item) => (
+            <article className={`document-row ${item.state}`} key={item.id} role="listitem">
+              <span className="file-type-icon"><FileText size={17} /></span>
+              <span className="document-row-copy">
+                <strong>{item.fileName}</strong>
+                <small>{item.description}</small>
+                {item.state === 'processing' && item.progress !== undefined && (
+                  <span className="document-row-progress">
+                    <span
+                      aria-label={`Sample processing progress ${item.progress}%`}
+                      aria-valuemax={100}
+                      aria-valuemin={0}
+                      aria-valuenow={item.progress}
+                      className="progress-track"
+                      role="progressbar"
+                    >
+                      <span style={{ width: `${item.progress}%` }} />
+                    </span>
+                  </span>
+                )}
+              </span>
+              <span className={`processing-badge ${item.state}`}>
+                {item.state === 'processing' && <Loader2 className="spinning-icon" size={13} />}
+                {item.state === 'indexed' && <CheckCircle2 size={13} />}
+                {item.state === 'failed' && <AlertCircle size={13} />}
+                {item.state === 'indexed' ? 'Indexed' : item.state === 'processing' ? 'Processing' : 'Failed'}
+              </span>
+              <span className="document-row-metrics">
+                {item.state === 'indexed'
+                  ? `${item.pageCount} pages · ${item.chunkCount} chunks`
+                  : item.state === 'processing'
+                    ? `${item.pageCount} pages · ${item.progress}%`
+                    : 'No indexed content'}
+              </span>
+              <span className="document-row-updated">{item.updatedLabel}</span>
+              <button
+                className="document-preview-button"
+                disabled={item.state !== 'indexed'}
+                onClick={() => setPreviewDocument(item)}
+                type="button"
+              >
+                <Eye size={14} />
+                {item.state === 'indexed' ? 'Preview' : 'Unavailable'}
+              </button>
+            </article>
           ))}
         </div>
+        <p className="document-library-disclaimer">
+          These example documents are separate from PDFs selected above and do not reflect server indexing.
+        </p>
       </section>
-    </div>
-  )
-}
-
-function ProcessingStatusCard({ item }: { item: SampleProcessingState }) {
-  const stateDetails = {
-    processing: { label: 'Processing' },
-    indexed: { label: 'Indexed' },
-    failed: { label: 'Needs attention' },
-  }[item.state]
-
-  return (
-    <article className={`processing-card ${item.state}`}>
-      <div className="processing-card-top">
-        <span className="file-type-icon"><FileText size={17} /></span>
-        <span className={`processing-badge ${item.state}`}>
-          {item.state === 'processing' && <Loader2 className="spinning-icon" size={13} />}
-          {item.state === 'indexed' && <CheckCircle2 size={13} />}
-          {item.state === 'failed' && <AlertCircle size={13} />}
-          {stateDetails.label}
-        </span>
-      </div>
-      <h3>{item.fileName}</h3>
-      <p>{item.description}</p>
-      {item.progress !== undefined && (
-        <div className="progress-wrap">
-          <div
-            aria-label={`Sample processing progress ${item.progress}%`}
-            aria-valuemax={100}
-            aria-valuemin={0}
-            aria-valuenow={item.progress}
-            className="progress-track"
-            role="progressbar"
-          >
-            <span style={{ width: `${item.progress}%` }} />
-          </div>
-          <span>{item.progress}%</span>
-        </div>
+      {previewDocument && (
+        <DocumentPreviewDialog
+          document={previewDocument}
+          onClose={() => setPreviewDocument(null)}
+        />
       )}
-    </article>
+    </div>
   )
 }
 

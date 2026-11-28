@@ -1,8 +1,16 @@
 # ragKit frontend
 
 The frontend is a React, TypeScript, and Vite application. It includes a
-dashboard shell, a light/dark theme toggle, and an editable React Flow canvas
-foundation for the workflow builder.
+dashboard, local project management, a Knowledge Base preview, a light/dark
+theme toggle, and an editable React Flow canvas.
+
+## Preview data and backend status
+
+Project create, rename, duplicate, and delete actions are stored in this
+browser's local storage. Dashboard runs and Knowledge Base documents are
+illustrative sample data. PDFs selected in the upload area remain in page
+memory; uploads, document indexing, and project APIs are not connected to the
+backend yet.
 
 ## Run locally
 
