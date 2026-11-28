@@ -2,7 +2,7 @@ from collections.abc import Generator
 from pathlib import Path
 from typing import Any
 
-from sqlalchemy import create_engine, event
+from sqlalchemy import create_engine, event, inspect
 from sqlalchemy.engine import Engine, make_url
 from sqlalchemy.orm import Session, sessionmaker
 
@@ -42,6 +42,23 @@ def init_db(database_engine: Engine = engine) -> None:
     if database_path and database_path != ":memory:":
         Path(database_path).expanduser().parent.mkdir(parents=True, exist_ok=True)
     Base.metadata.create_all(bind=database_engine)
+    _add_project_columns_for_existing_databases(database_engine)
+
+
+def _add_project_columns_for_existing_databases(database_engine: Engine) -> None:
+    with database_engine.begin() as connection:
+        inspector = inspect(connection)
+        for table_name in ("documents", "pipelines"):
+            if table_name not in inspector.get_table_names():
+                continue
+            column_names = {
+                column["name"] for column in inspector.get_columns(table_name)
+            }
+            if "project_id" not in column_names:
+                connection.exec_driver_sql(
+                    f"ALTER TABLE {table_name} "
+                    "ADD COLUMN project_id VARCHAR(36) REFERENCES projects(id)"
+                )
 
 
 def get_db() -> Generator[Session, None, None]:

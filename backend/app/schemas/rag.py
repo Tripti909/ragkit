@@ -1,4 +1,5 @@
-from typing import Annotated, Literal
+from datetime import datetime
+from typing import Annotated, Any, Literal
 
 from pydantic import Field, StringConstraints
 
@@ -12,12 +13,16 @@ FALLBACK_ANSWER = (
 
 class DocumentResponse(PipelineModel):
     id: str
+    project_id: str | None = None
     filename: str
     content_type: str
     size_bytes: int
-    status: Literal["indexed"]
-    page_count: int
+    status: Literal["uploaded", "processing", "indexed", "failed"]
+    page_count: int | None = None
     chunk_count: int
+    metadata: dict[str, Any] = Field(default_factory=dict)
+    created_at: datetime
+    updated_at: datetime
 
 
 class ChatRequest(PipelineModel):

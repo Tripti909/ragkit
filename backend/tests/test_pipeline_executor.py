@@ -4,12 +4,18 @@ import unittest
 from pathlib import Path
 from unittest.mock import patch
 
+from fastapi import HTTPException
 from sqlalchemy.engine import URL
 from sqlalchemy.orm import Session
 
 from app.database import create_database_engine, init_db
-from app.models import Document, Execution
-from app.routers.pipelines import get_execution, run_saved_pipeline, save_pipeline
+from app.models import Document, Execution, Pipeline, Project
+from app.routers.pipelines import (
+    delete_pipeline,
+    get_execution,
+    run_saved_pipeline,
+    save_pipeline,
+)
 from app.routers.pipelines import _stream_execution_events
 from app.schemas.execution import PipelineRunRequest
 from app.schemas.pipeline import (
@@ -95,6 +101,46 @@ class PipelineExecutorTests(unittest.TestCase):
         self.db.close()
         self.engine.dispose()
         self.temp_directory.cleanup()
+
+    def test_project_pipeline_link_and_safe_deletion(self) -> None:
+        project = Project(name="Hackathon")
+        self.db.add(project)
+        self.db.commit()
+        pipeline = _full_pipeline()
+        pipeline.project_id = project.id
+        save_pipeline(pipeline, self.db)
+
+        stored_pipeline = self.db.get(Pipeline, pipeline.id)
+        self.assertEqual(stored_pipeline.project_id, project.id)
+        self.assertEqual(stored_pipeline.definition["projectId"], project.id)
+
+        updated_definition = _full_pipeline()
+        save_pipeline(updated_definition, self.db)
+        self.assertEqual(
+            self.db.get(Pipeline, pipeline.id).project_id,
+            project.id,
+        )
+
+        execution = Execution(
+            pipeline_id=pipeline.id,
+            status="pending",
+            input_data={},
+            trace=[],
+        )
+        self.db.add(execution)
+        self.db.commit()
+        execution_id = execution.id
+        with self.assertRaises(HTTPException) as raised:
+            delete_pipeline(pipeline.id, self.db)
+        self.assertEqual(raised.exception.status_code, 409)
+
+        execution.status = "completed"
+        self.db.commit()
+        response = delete_pipeline(pipeline.id, self.db)
+
+        self.assertEqual(response.status_code, 204)
+        self.assertIsNone(self.db.get(Pipeline, pipeline.id))
+        self.assertIsNone(self.db.get(Execution, execution_id))
 
     def test_runs_eight_node_pipeline_and_persists_trace_and_outputs(self) -> None:
         self.db.add(

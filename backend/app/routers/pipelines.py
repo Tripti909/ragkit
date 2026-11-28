@@ -7,13 +7,14 @@ from threading import Thread
 from typing import Any
 
 import chromadb
-from fastapi import APIRouter, Depends, HTTPException
+from fastapi import APIRouter, Depends, HTTPException, Response
 from fastapi.responses import StreamingResponse
+from sqlalchemy import delete, func, select
 from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.orm import Session
 
 from app.database import SessionLocal, get_db
-from app.models import Execution, Pipeline
+from app.models import Execution, Pipeline, Project
 from app.schemas.execution import (
     ExecutionResponse,
     PipelineNodeTrace,
@@ -51,9 +52,18 @@ def save_pipeline(
         raise HTTPException(status_code=422, detail=str(exc)) from exc
 
     pipeline = db.get(Pipeline, definition.id)
+    if pipeline is not None and "project_id" not in definition.model_fields_set:
+        definition.project_id = pipeline.project_id
+    if (
+        definition.project_id is not None
+        and db.get(Project, definition.project_id) is None
+    ):
+        raise HTTPException(status_code=404, detail="Project was not found.")
+
     if pipeline is None:
         pipeline = Pipeline(
             id=definition.id,
+            project_id=definition.project_id,
             name=definition.name,
             schema_version=definition.schema_version,
             revision=definition.revision,
@@ -61,6 +71,7 @@ def save_pipeline(
         )
         db.add(pipeline)
     else:
+        pipeline.project_id = definition.project_id
         pipeline.name = definition.name
         pipeline.schema_version = definition.schema_version
         pipeline.revision = definition.revision
@@ -73,6 +84,40 @@ def save_pipeline(
         logger.exception("Could not save pipeline %s", definition.id)
         raise HTTPException(status_code=500, detail="The pipeline could not be saved.") from exc
     return definition
+
+
+@router.delete("/{pipeline_id}", status_code=204)
+def delete_pipeline(pipeline_id: str, db: Session = Depends(get_db)) -> Response:
+    pipeline = db.get(Pipeline, pipeline_id)
+    if pipeline is None:
+        raise HTTPException(status_code=404, detail="Pipeline was not found.")
+
+    active_execution_count = db.scalar(
+        select(func.count())
+        .select_from(Execution)
+        .where(
+            Execution.pipeline_id == pipeline_id,
+            Execution.status.in_(("pending", "running")),
+        )
+    )
+    if active_execution_count:
+        raise HTTPException(
+            status_code=409,
+            detail="The pipeline has an active execution and cannot be deleted.",
+        )
+
+    try:
+        db.execute(delete(Execution).where(Execution.pipeline_id == pipeline_id))
+        db.delete(pipeline)
+        db.commit()
+    except SQLAlchemyError as exc:
+        db.rollback()
+        logger.exception("Could not delete pipeline %s", pipeline_id)
+        raise HTTPException(
+            status_code=500,
+            detail="The pipeline and its execution history could not be deleted.",
+        ) from exc
+    return Response(status_code=204)
 
 
 @router.post("/{pipeline_id}/run", response_model=ExecutionResponse)

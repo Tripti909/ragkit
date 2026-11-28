@@ -13,6 +13,9 @@ from pydantic.alias_generators import to_camel
 NonEmptyString = Annotated[
     str, StringConstraints(strip_whitespace=True, min_length=1)
 ]
+ProjectReference = Annotated[
+    str, StringConstraints(strip_whitespace=True, min_length=1, max_length=36)
+]
 
 
 class PipelineModel(BaseModel):
@@ -133,6 +136,7 @@ class PipelineExecutionSettings(PipelineModel):
 class PipelineDefinition(PipelineModel):
     id: NonEmptyString
     name: NonEmptyString
+    project_id: ProjectReference | None = None
     schema_version: Literal["1.0"] = "1.0"
     revision: int = Field(default=1, ge=1)
     nodes: list[PipelineNode] = Field(min_length=1)

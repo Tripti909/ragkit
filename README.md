@@ -35,7 +35,12 @@ chunk size, overlap, embedding batch size, retrieval count, and minimum similari
 configurable in `backend/.env.example`.
 
 - `POST /api/documents` — upload one PDF as multipart form data in the `file` field.
-- `GET /api/documents` — list indexed PDF metadata.
+- `POST /api/documents` accepts optional multipart `projectId`; `GET /api/documents`
+  returns metadata, timestamps, page/chunk counts, and optionally filters on `?projectId=...`.
+- `POST /api/documents/{documentId}/reindex` — re-extract the original PDF, regenerate
+  embeddings, and replace stale vectors.
+- `DELETE /api/documents/{documentId}` — remove document metadata, vectors, and the stored PDF.
+  If storage cleanup fails, retry the same request; deletion is safe to retry.
 - `POST /api/chat` — send `{"query":"your question"}` and receive an answer, source citations,
   ranked retrieved chunks, the constructed prompt, stage timings, and grounding-check results.
   The optional `topK` field overrides the configured retrieval count.
@@ -45,6 +50,21 @@ produce citations that match the retrieved sources, chat returns a grounded-fals
 instead of an unsupported answer. Grounding checks report evidence threshold, Gemini's
 support flag, and citation validity; these are basic checks, not independent factual
 verification.
+
+### Projects and knowledge-base lifecycle
+
+- `POST /api/projects` — create a project with `{"name":"Support","description":"..."}`.
+- `GET /api/projects` and `GET /api/projects/{projectId}` — list projects and resource counts,
+  or get one project.
+- `PATCH /api/projects/{projectId}` — update `name` and/or `description`.
+- `DELETE /api/projects/{projectId}` — delete an empty project. It returns `409` while the
+  project has documents or pipelines; delete those resources first.
+- `DELETE /api/pipelines/{pipelineId}` — delete a pipeline and its execution history. Active
+  pipelines cannot be deleted.
+
+Set `projectId` when saving a pipeline to associate it with a project. Document and pipeline
+responses include their project association. Gemini credentials remain server-side in the
+ignored `backend/.env`; API responses never include the key.
 
 Example PowerShell upload from the repository root:
 
@@ -92,6 +112,7 @@ Pipelines use schema version `1.0`. Nodes contain an `id`, a supported `type`, a
 {
   "id": "support-rag",
   "name": "Support RAG",
+  "projectId": "optional-project-uuid",
   "schemaVersion": "1.0",
   "revision": 1,
   "nodes": [
